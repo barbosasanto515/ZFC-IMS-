@@ -88,6 +88,10 @@ select
 from auth.users
 on conflict (id) do update set email = excluded.email;
 
+update public.profiles
+set role = 'tier3_manager'
+where lower(email) = lower('s.barbosa.galaxy@gmail.com');
+
 alter table public.profiles enable row level security;
 alter table public.app_records enable row level security;
 
@@ -186,7 +190,6 @@ begin
 end;
 $$;
 
--- Bootstrap once: create the first user in Supabase Authentication, then run:
--- update public.profiles set role = 'tier3_manager' where email = 'admin@example.com';
 -- Existing tier1 users are migrated to tier3_manager when this script runs.
+-- The account s.barbosa.galaxy@gmail.com is assigned tier3_manager above.
 -- After that, manage role assignments in the app's Benutzer & Rollen page.

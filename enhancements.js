@@ -420,11 +420,9 @@ function unpublishWorkspaceItem(id) {
 }
 
 function startOpenProcessDocument(processId = '') {
-  if (tier2()) {
-    toast('Dokumentvorgänge können aus dem Tier-2-Bereich eingereicht werden.');
-    return;
-  }
-  const process = processId ? db.records.find(item => item.id === processId && item.module === 'processes') : null;
+  const process = processId
+    ? (tier2() ? publicResources('processes') : db.records.filter(item => item.module === 'processes')).find(item => item.id === processId)
+    : null;
   if (processId && !isPublishedWorkspaceItem(process)) {
     toast('Nur veröffentlichte Prozesse können gestartet werden.');
     return;
@@ -529,10 +527,13 @@ function openProcessKnowledgebase(id) {
     return;
   }
   const formSteps = process.processFormSteps || [];
-  $('modal').innerHTML = `<div class="top"><div><h2>${esc(process.title)}</h2><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="process-kb-content">${knowledgebaseSection('Zweck und Beschreibung', process.notes)}${knowledgebaseSection('Voraussetzungen und Pflichtdokumente', process.requirements)}${knowledgebaseSection('Prozessschritte', process.steps)}${knowledgebaseSection('Zuständigkeit und Genehmigung', process.approval)}${knowledgebaseSection('Abschlussbedingungen', process.completion)}${formSteps.length ? `<section class="process-kb-section"><h3>Zugeordnetes Formular</h3>${formSteps.map((step, index) => `<div class="panel"><strong>Schritt ${index + 1}: ${esc(step.title)}</strong><ul>${(step.fields || []).map(field => `<li>${esc(field.label)}${field.required ? ' · Pflichtfeld' : ''}${field.type === 'select' ? ` · Auswahl: ${esc((field.options || []).join(', '))}` : ''}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}${!process.notes && !process.requirements && !process.steps && !process.approval && !process.completion && !formSteps.length ? '<p class="muted">Für diesen Prozess ist noch kein Inhalt hinterlegt.</p>' : ''}</div><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button>${!tier2() ? `<button type="button" onclick="edit('${process.id}')">Prozess bearbeiten</button>${formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozess ausführen</button>` : ''}` : formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : ''}</div>`;
-  if (!tier3Manager()) {
-    [...$('modal').querySelectorAll('button')].find(button => button.textContent.trim() === 'Prozess bearbeiten')?.remove();
-  }
+  const canStart = isPublishedWorkspaceItem(process);
+  const startAction = canStart
+    ? formSteps.length
+      ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozess starten</button>`
+      : `<button class="primary" type="button" onclick="startOpenProcessDocument('${process.id}')">Dokumentvorgang starten</button>`
+    : '';
+  $('modal').innerHTML = `<div class="top"><div><h2>${esc(process.title)}</h2><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="process-kb-content">${knowledgebaseSection('Zweck und Beschreibung', process.notes)}${knowledgebaseSection('Voraussetzungen und Pflichtdokumente', process.requirements)}${knowledgebaseSection('Prozessschritte', process.steps)}${knowledgebaseSection('Zuständigkeit und Genehmigung', process.approval)}${knowledgebaseSection('Abschlussbedingungen', process.completion)}${formSteps.length ? `<section class="process-kb-section"><h3>Zugeordnetes Formular</h3>${formSteps.map((step, index) => `<div class="panel"><strong>Schritt ${index + 1}: ${esc(step.title)}</strong><ul>${(step.fields || []).map(field => `<li>${esc(field.label)}${field.required ? ' · Pflichtfeld' : ''}${field.type === 'select' ? ` · Auswahl: ${esc((field.options || []).join(', '))}` : ''}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}${!process.notes && !process.requirements && !process.steps && !process.approval && !process.completion && !formSteps.length ? '<p class="muted">Für diesen Prozess ist noch kein Inhalt hinterlegt.</p>' : ''}</div><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button>${tier3Manager() ? `<button type="button" onclick="edit('${process.id}')">Prozess bearbeiten</button>` : ''}${startAction}</div>`;
   if (!$('modal').open) $('modal').showModal();
 }
 
@@ -1128,7 +1129,7 @@ function tier2Portal() {
   if (tier2Page === 'processes') {
     return heading('Prozesse ausführen', 'Einen freigegebenen Prozess starten und einreichen')
       + tier2Notice()
-      + `<div class="grid">${processes.map(process => `<div class="panel"><h2>${esc(process.title)}</h2><p class="muted">${esc(process.notes || process.requirements || '')}</p><p>${process.processFormSteps?.length || 0} Formularschritt(e)</p>${process.processFormSteps?.length ? `<button class="primary" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : '<span class="muted">Kein individuelles Formular hinterlegt.</span>'}<p><button onclick="openProcessKnowledgebase('${process.id}')">Prozess nachlesen</button></p></div>`).join('') || '<div class="panel">Derzeit sind keine Prozesse freigegeben.</div>'}</div>`
+      + `<div class="grid">${processes.map(process => `<div class="panel"><h2>${esc(process.title)}</h2><p class="muted">${esc(process.notes || process.requirements || '')}</p><p>${process.processFormSteps?.length || 0} Formularschritt(e)</p>${process.processFormSteps?.length ? `<button class="primary" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : `<button class="primary" onclick="startOpenProcessDocument('${process.id}')">Dokumentvorgang starten</button>`}<p><button onclick="openProcessKnowledgebase('${process.id}')">Prozess nachlesen</button></p></div>`).join('') || '<div class="panel">Derzeit sind keine Prozesse freigegeben.</div>'}</div>`
       + `<div class="panel"><h2>Allgemeine Einreichung</h2><p class="muted">Für Vorgänge ohne eigenes mehrstufiges Prozessformular.</p><div class="toolbar"><select id="portalProcess" style="max-width:520px"><option value="">— Öffentlichen Prozess auswählen —</option>${processes.map(record => `<option value="${esc(record.id)}">${esc(record.title)} (${esc(record.id)})</option>`).join('')}</select><div><button onclick="startPortalProcess('applications')">Antrag starten</button> <button onclick="startPortalProcess('cases')">Meldung / Verfahren starten</button></div></div></div>`;
   }
   if (tier2Page === 'forms') {

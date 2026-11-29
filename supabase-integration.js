@@ -11,6 +11,7 @@
   let supabase;
   let session;
   let profile;
+  let localMode = false;
   let recordChannel;
   let syncTimer;
   let pushing = false;
@@ -59,9 +60,15 @@
     setStatus('Nicht angemeldet');
     document.getElementById('rolePicker')?.remove();
     document.getElementById('supabaseLogout')?.remove();
-    $('app').innerHTML = `<section class="auth-shell"><form id="supabaseLogin" class="panel auth-panel"><p class="auth-kicker">ZFC · IMS</p><h1>Anmelden</h1><p class="muted">Mitarbeiterkonten werden in Supabase angelegt. Melde dich mit deinem zugewiesenen Konto an.</p>${error ? `<p class="notice auth-error">${esc(error)}</p>` : ''}<label>E-Mail-Adresse<input name="email" type="email" autocomplete="username" required></label><label>Passwort<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Anmelden</button></form></section>`;
+    document.getElementById('supabaseLoginButton')?.remove();
+    $('app').innerHTML = `<section class="auth-shell"><form id="supabaseLogin" class="panel auth-panel"><p class="auth-kicker">ZFC · IMS</p><h1>Anmelden</h1><p class="muted">Anmelden für Cloud-Synchronisierung und deine zugewiesene Rolle. Konten werden in Supabase angelegt.</p>${error ? `<p class="notice auth-error">${esc(error)}</p>` : ''}<label>E-Mail-Adresse<input name="email" type="email" autocomplete="username" required></label><label>Passwort<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Anmelden</button><button type="button" class="auth-local-button" id="localModeButton">Ohne Anmeldung lokal weiterarbeiten</button></form></section>`;
+    $('localModeButton').onclick = enterLocalMode;
     $('supabaseLogin').onsubmit = async event => {
       event.preventDefault();
+      if (!supabase) {
+        renderLogin('Supabase wird noch verbunden. Bitte gleich erneut anmelden.');
+        return;
+      }
       const form = new FormData(event.currentTarget);
       const button = event.currentTarget.querySelector('button[type="submit"]');
       button.disabled = true;
@@ -72,6 +79,28 @@
       });
       if (signInError) renderLogin('Anmeldung fehlgeschlagen. Prüfe E-Mail-Adresse und Passwort.');
     };
+  }
+
+  function enterLocalMode() {
+    localMode = true;
+    profile = null;
+    db.viewRole = 'Tier 2';
+    db.profile = 'Lokaler Zugriff';
+    originalSave();
+    addLoginButton();
+    window.nav();
+    window.render();
+  }
+
+  function addLoginButton() {
+    let button = document.getElementById('supabaseLoginButton');
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'supabaseLoginButton';
+      button.textContent = 'Anmelden';
+      button.onclick = () => renderLogin();
+      document.querySelector('header').appendChild(button);
+    }
   }
 
   function renderAuthError(message) {
@@ -286,9 +315,15 @@
     }
     if (!session) {
       profile = null;
+      if (localMode) {
+        setStatus('Lokaler Modus · nicht synchronisiert');
+        return;
+      }
       renderLogin();
       return;
     }
+    localMode = false;
+    document.getElementById('supabaseLoginButton')?.remove();
     setStatus('Profil wird geladen …');
     const { data, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', session.user.id).single();
     if (error || !data) {
@@ -326,7 +361,7 @@
       toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
       return;
     }
-    if (record && !isManager() && !ownedRecordIds.has(record.id)) {
+    if (session && record && !isManager() && !ownedRecordIds.has(record.id)) {
       toast('Du kannst nur eigene Vorgänge bearbeiten.');
       return;
     }
@@ -359,7 +394,15 @@
   window.changeUserRole = changeUserRole;
   window.render = () => {
     if (!session) {
-      renderLogin();
+      if (!localMode) {
+        renderLogin();
+        return;
+      }
+      setStatus('Lokaler Modus · nicht synchronisiert');
+      db.viewRole = 'Tier 2';
+      ensureRolePicker();
+      addLoginButton();
+      originalRender();
       return;
     }
     if (!profile) return;
@@ -390,7 +433,7 @@
   }
 
   const styles = document.createElement('style');
-  styles.textContent = '#rolePicker{display:inline-flex;align-items:center;width:auto;min-height:38px;padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}#supabaseStatus{font-size:12px;color:var(--muted);white-space:nowrap}#supabaseStatus[data-connected="true"]{color:#26734d}.auth-shell{min-height:calc(100vh - 80px);display:grid;place-items:center;padding:24px}.auth-panel{width:min(100%,460px);padding:30px}.auth-panel h1{margin-bottom:8px}.auth-panel label{display:block;margin:18px 0}.auth-panel button{width:100%}.auth-kicker{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--accent)}.auth-error{color:#9a342f}#supabaseLogout{white-space:nowrap}@media(max-width:700px){#supabaseStatus{display:none}.auth-shell{min-height:calc(100vh - 60px)}.auth-panel{padding:22px}}';
+  styles.textContent = '#rolePicker{display:inline-flex;align-items:center;width:auto;min-height:38px;padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}#supabaseStatus{font-size:12px;color:var(--muted);white-space:nowrap}#supabaseStatus[data-connected="true"]{color:#26734d}.auth-shell{min-height:calc(100vh - 80px);display:grid;place-items:center;padding:24px}.auth-panel{width:min(100%,460px);padding:30px}.auth-panel h1{margin-bottom:8px}.auth-panel label{display:block;margin:18px 0}.auth-panel button{width:100%}.auth-panel .auth-local-button{margin-top:10px}.auth-kicker{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--accent)}.auth-error{color:#9a342f}#supabaseLogout,#supabaseLoginButton{white-space:nowrap}@media(max-width:700px){#supabaseStatus{display:none}.auth-shell{min-height:calc(100vh - 60px)}.auth-panel{padding:22px}}';
   document.head.appendChild(styles);
   document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
   $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';
