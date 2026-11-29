@@ -88,9 +88,17 @@ select
 from auth.users
 on conflict (id) do update set email = excluded.email;
 
-update public.profiles
-set role = 'tier3_manager'
-where lower(email) = lower('s.barbosa.galaxy@gmail.com');
+insert into public.profiles (id, email, display_name, role)
+select
+  id,
+  email,
+  coalesce(raw_user_meta_data ->> 'display_name', raw_user_meta_data ->> 'name'),
+  'tier3_manager'
+from auth.users
+where lower(email) = lower('s.barbosa.galaxy@gmail.com')
+on conflict (id) do update
+set email = excluded.email,
+    role = 'tier3_manager';
 
 alter table public.profiles enable row level security;
 alter table public.app_records enable row level security;
@@ -193,3 +201,7 @@ $$;
 -- Existing tier1 users are migrated to tier3_manager when this script runs.
 -- The account s.barbosa.galaxy@gmail.com is assigned tier3_manager above.
 -- After that, manage role assignments in the app's Benutzer & Rollen page.
+
+select email, role
+from public.profiles
+where lower(email) = lower('s.barbosa.galaxy@gmail.com');

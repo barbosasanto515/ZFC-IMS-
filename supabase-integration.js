@@ -19,6 +19,7 @@
   let lastSynced = new Map();
   let ownedRecordIds = new Set();
   let clientSequenceBase;
+  let motionTimer;
 
   function ensureClientSequence() {
     if (!clientSequenceBase) {
@@ -54,6 +55,23 @@
     }
     status.textContent = message;
     status.dataset.connected = String(connected);
+  }
+
+  function showMotion(kind, duration = 1550) {
+    clearTimeout(motionTimer);
+    document.getElementById('zfcMotion')?.remove();
+    const opening = kind === 'opening';
+    const overlay = document.createElement('div');
+    overlay.id = 'zfcMotion';
+    overlay.className = `zfc-motion zfc-motion-${kind}`;
+    overlay.setAttribute('role', 'status');
+    overlay.setAttribute('aria-live', 'polite');
+    overlay.innerHTML = `<div class="motion-core"><div class="motion-mark" aria-label="ZFC IMS"><span class="motion-ring motion-ring-a"></span><span class="motion-ring motion-ring-b"></span><span class="motion-ring motion-ring-c"></span><div class="motion-wordmark"><strong>ZFC</strong><small>IMS</small></div></div><div class="motion-copy"><strong>${opening ? 'ZFC | IMS' : 'Zugang bestätigt'}</strong><span>${opening ? 'INTEGRATED MANAGEMENT SYSTEM' : 'LIVE-DATEN UND BERECHTIGUNGEN WERDEN GELADEN'}</span></div><div class="motion-progress"><span></span></div></div>`;
+    document.body.appendChild(overlay);
+    motionTimer = setTimeout(() => {
+      overlay.classList.add('is-leaving');
+      setTimeout(() => overlay.remove(), 220);
+    }, duration);
   }
 
   function renderLogin(error = '') {
@@ -324,6 +342,7 @@
     }
     localMode = false;
     document.getElementById('supabaseLoginButton')?.remove();
+    showMotion('welcome', 1450);
     setStatus('Profil wird geladen …');
     const { data, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', session.user.id).single();
     if (error || !data) {
@@ -435,8 +454,12 @@
   const styles = document.createElement('style');
   styles.textContent = '#rolePicker{display:inline-flex;align-items:center;width:auto;min-height:38px;padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}#supabaseStatus{font-size:12px;color:var(--muted);white-space:nowrap}#supabaseStatus[data-connected="true"]{color:#26734d}.auth-shell{min-height:calc(100vh - 80px);display:grid;place-items:center;padding:24px}.auth-panel{width:min(100%,460px);padding:30px}.auth-panel h1{margin-bottom:8px}.auth-panel label{display:block;margin:18px 0}.auth-panel button{width:100%}.auth-panel .auth-local-button{margin-top:10px}.auth-kicker{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--accent)}.auth-error{color:#9a342f}#supabaseLogout,#supabaseLoginButton{white-space:nowrap}@media(max-width:700px){#supabaseStatus{display:none}.auth-shell{min-height:calc(100vh - 60px)}.auth-panel{padding:22px}}';
   document.head.appendChild(styles);
+  const neonStyles = document.createElement('style');
+  neonStyles.textContent = `:root{--neon-cyan:#50f2e8;--neon-blue:#54a9ff;--neon-pink:#ff54c8}.panel{border-color:color-mix(in srgb,var(--line) 78%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.035)}.panel:hover{border-color:color-mix(in srgb,var(--line) 42%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 28%,transparent),0 0 18px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.06)}header{box-shadow:0 1px 0 color-mix(in srgb,var(--neon-cyan) 28%,var(--line)),0 5px 22px rgba(14,32,55,.045)}.brand{text-shadow:0 0 14px color-mix(in srgb,var(--neon-cyan) 50%,transparent)}nav button.active{box-shadow:inset 3px 0 var(--neon-cyan),0 0 16px color-mix(in srgb,var(--neon-cyan) 12%,transparent)}button.primary{box-shadow:0 0 14px color-mix(in srgb,var(--accent) 23%,transparent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--neon-cyan);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--neon-cyan) 24%,transparent)}#rolePicker{border-color:color-mix(in srgb,var(--neon-cyan) 46%,var(--line));box-shadow:0 0 12px color-mix(in srgb,var(--neon-cyan) 17%,transparent)}.auth-panel{border-color:color-mix(in srgb,var(--neon-cyan) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 20%,transparent),0 0 32px color-mix(in srgb,var(--neon-blue) 15%,transparent),0 18px 50px rgba(14,32,55,.12)}.zfc-motion{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,rgba(18,39,62,.97),rgba(7,15,27,.99) 72%);color:#effcff;opacity:1;transition:opacity .22s ease}.zfc-motion::before{content:'';position:absolute;inset:0;background:linear-gradient(rgba(80,242,232,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(80,242,232,.035) 1px,transparent 1px);background-size:38px 38px;mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);pointer-events:none}.zfc-motion::after{content:'';position:absolute;inset:18px;border:1px solid rgba(80,242,232,.22);box-shadow:inset 0 0 28px rgba(80,242,232,.04),0 0 24px rgba(80,242,232,.08);pointer-events:none}.zfc-motion.is-leaving{opacity:0}.motion-core{position:relative;z-index:1;display:grid;justify-items:center;gap:24px;animation:motion-arrive .55s cubic-bezier(.2,.8,.2,1) both}.motion-mark{position:relative;width:142px;aspect-ratio:1;display:grid;place-items:center}.motion-ring{position:absolute;inset:8px;border:1px solid transparent;border-radius:50%;background:conic-gradient(from 25deg,transparent 0 18%,var(--neon-cyan) 24%,transparent 34% 55%,var(--neon-blue) 62%,transparent 71% 100%) border-box;mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);mask-composite:exclude;filter:drop-shadow(0 0 7px rgba(80,242,232,.7));animation:ring-turn 2.8s linear infinite}.motion-ring-b{inset:19px;border-width:2px;background:conic-gradient(from 200deg,transparent 0 34%,var(--neon-pink) 43%,transparent 52% 81%,var(--neon-cyan) 91%,transparent 100%);animation-duration:3.6s;animation-direction:reverse;opacity:.82}.motion-ring-c{inset:31px;border-style:dashed;border-color:rgba(80,242,232,.34);animation:ring-turn 12s linear infinite;opacity:.72}.motion-wordmark{display:flex;align-items:baseline;gap:5px;text-shadow:0 0 17px rgba(80,242,232,.72)}.motion-wordmark strong{font-size:30px;letter-spacing:2px}.motion-wordmark small{font-size:10px;color:var(--neon-cyan);font-weight:800}.motion-copy{display:grid;gap:7px;text-align:center}.motion-copy strong{font-size:17px;letter-spacing:1px}.motion-copy span{color:rgba(217,243,250,.66);font-size:9px;letter-spacing:1.5px}.motion-progress{width:170px;height:2px;overflow:hidden;background:rgba(80,242,232,.16)}.motion-progress span{display:block;width:42%;height:100%;background:linear-gradient(90deg,var(--neon-blue),var(--neon-cyan),var(--neon-pink));box-shadow:0 0 12px var(--neon-cyan);animation:progress-sweep 1.1s ease-in-out infinite alternate}@keyframes ring-turn{to{transform:rotate(360deg)}}@keyframes progress-sweep{from{transform:translateX(-20%)}to{transform:translateX(160%)}}@keyframes motion-arrive{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}@media(prefers-reduced-motion:reduce){.motion-ring,.motion-progress span,.motion-core{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}@media(max-width:600px){.motion-mark{width:120px}.motion-copy span{max-width:250px;line-height:1.5}.zfc-motion::after{inset:10px}}`;
+  document.head.appendChild(neonStyles);
   document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
   $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';
+  showMotion('opening', 1550);
 
   loadSupabaseSdk().then(() => {
     supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
