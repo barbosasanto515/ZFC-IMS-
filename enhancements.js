@@ -1,0 +1,1096 @@
+'use strict';
+
+const originalRender = window.render;
+const originalEdit = window.edit;
+const originalGo = window.go;
+let selectedChampionshipRace = '';
+let pendingProcessId = '';
+let tier2Page = 'overview';
+let tier2DocumentQuery = '';
+let processFormDraft = [];
+let processFormDraftId = '';
+let processFormState = null;
+let createProcessFormAfterSave = false;
+let selectedQuickLayout = '';
+
+const quickLayouts = [
+  { id: 'official-letter', name: 'Offizielles Anschreiben', description: 'Briefkopf, Empfängerfeld, Betreff und Unterschrift.', kind: 'letter', accent: '#18365d' },
+  { id: 'application', name: 'Antrag & Gesuch', description: 'Strukturierter Antrag mit Referenz und Entscheidungsfeld.', kind: 'application', accent: '#235b8e' },
+  { id: 'decision', name: 'Entscheidung & Verfügung', description: 'Formale Entscheidung mit Begründung und Rechtsmittelhinweis.', kind: 'decision', accent: '#4b536b' },
+  { id: 'internal-memo', name: 'Internes Memo', description: 'Kompakte interne Mitteilung mit Absender und Verteiler.', kind: 'memo', accent: '#42677a' },
+  { id: 'incident-report', name: 'Ereignisbericht', description: 'Zeitlicher Ablauf, Beteiligte und Sachverhalt.', kind: 'report', accent: '#9b493f' },
+  { id: 'race-sheet', name: 'Renn-Aufstellung', description: 'Tabellarische Renn- oder Ergebnisübersicht.', kind: 'table', accent: '#2b5b4b' },
+  { id: 'meeting-minutes', name: 'Sitzungsprotokoll', description: 'Teilnehmende, Traktanden, Beschlüsse und Aufgaben.', kind: 'minutes', accent: '#57518a' },
+  { id: 'audit-report', name: 'Prüf- & Auditbericht', description: 'Prüfumfang, Feststellungen und Massnahmen.', kind: 'audit', accent: '#6f5c34' },
+  { id: 'certificate', name: 'Bescheinigung', description: 'Zentrierte, formelle Bestätigung oder Auszeichnung.', kind: 'certificate', accent: '#98752e' },
+  { id: 'agreement', name: 'Vereinbarung', description: 'Vertragsähnliche Vereinbarung mit Parteien und Signaturen.', kind: 'agreement', accent: '#375a75' },
+  { id: 'finance-note', name: 'Finanzbeleg', description: 'Finanzielle Angaben mit sauberem Summen- und Referenzbereich.', kind: 'finance', accent: '#28705d' },
+  { id: 'action-checklist', name: 'Massnahmen-Checkliste', description: 'Abhakbare Schritte, Zuständigkeiten und Fristen.', kind: 'checklist', accent: '#48724b' },
+  { id: 'announcement', name: 'Offizielle Mitteilung', description: 'Hervorgehobene Bekanntmachung für einen klaren Verteiler.', kind: 'announcement', accent: '#275c91' },
+  { id: 'case-cover', name: 'Fall-Deckblatt', description: 'Aktenzeichen, Parteien und Dokumentenübersicht.', kind: 'case', accent: '#633f62' },
+  { id: 'training-record', name: 'Schulungsnachweis', description: 'Teilnahme, Kursdetails und Bestätigung.', kind: 'training', accent: '#32727a' }
+];
+
+db.viewRole = db.viewRole === 'Tier 2' ? 'Tier 2' : 'Tier 3';
+if (!Array.isArray(db.quickdocs)) db.quickdocs = [];
+if (!Number.isInteger(db.quickdocSeq)) db.quickdocSeq = 0;
+cfg.applications[2] += '|Formulareingabe';
+groups.forEach(group => {
+  group[1] = group[1].filter(([id]) => id !== 'teams');
+});
+groups.find(group => group[0] === 'Administration')?.[1].push(['quickdocs', 'Sofortdokumente']);
+groups.find(group => group[0] === 'Governance & Compliance')?.[1].push(
+  ['process-workspace', 'Prozess anlegen'],
+  ['process-knowledgebase', 'Prozess Knowledgebase']
+);
+
+function tier2() {
+  return db.viewRole === 'Tier 2';
+}
+
+function ensureRolePicker() {
+  let picker = $('rolePicker');
+  if (!picker) {
+    picker = document.createElement('select');
+    picker.id = 'rolePicker';
+    picker.setAttribute('aria-label', 'Ansicht auswählen');
+    picker.innerHTML = '<option>Tier 3</option><option>Tier 2</option>';
+    picker.onchange = () => {
+      db.viewRole = picker.value;
+      save('Ansicht gewechselt: ' + db.viewRole);
+      current = 'dashboard';
+      tier2Page = 'overview';
+      nav();
+      render();
+    };
+    document.querySelector('header').insertBefore(picker, document.querySelector('header').firstChild);
+  }
+  picker.value = db.viewRole;
+}
+
+function enhancedNav() {
+  ensureRolePicker();
+  if (tier2()) {
+    const pages = [
+      ['portal', 'Übersicht'],
+      ['portal-guidelines', 'Richtlinien'],
+      ['portal-documents', 'Dokumentenbibliothek'],
+      ['portal-processes', 'Prozesse ausführen'],
+      ['portal-process-knowledgebase', 'Prozess Knowledgebase'],
+      ['portal-forms', 'Formulare & Einreichungen'],
+      ['portal-quickdocs', 'Sofortdokumente']
+    ];
+    $('nav').innerHTML = `<details open><summary>Tier 2 Bereich</summary>${pages.map(([id, name]) =>
+      `<button class="${tier2Page === (id === 'portal-process-knowledgebase' ? 'knowledgebase' : id.replace('portal-', '')) || (id === 'portal' && tier2Page === 'overview') ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
+    ).join('')}</details>`;
+    return;
+  }
+  $('nav').innerHTML = groups.map(group =>
+    `<details open><summary>${group[0]}</summary>${group[1].map(([id, name]) =>
+      `<button class="${id === current ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
+    ).join('')}</details>`
+  ).join('');
+}
+
+function enhancedGo(id) {
+  if (tier2()) {
+    const pages = {
+      portal: 'overview',
+      'portal-guidelines': 'guidelines',
+      'portal-documents': 'documents',
+      'portal-processes': 'processes',
+      'portal-process-knowledgebase': 'knowledgebase',
+      'portal-forms': 'forms',
+      'portal-quickdocs': 'quickdocs'
+    };
+    tier2Page = pages[id] || 'overview';
+    enhancedNav();
+    enhancedRender();
+    return;
+  }
+  if (id === 'teams') return;
+  if (['process-workspace', 'process-knowledgebase'].includes(id)) {
+    current = id;
+    query = '';
+    statusFilter = '';
+    $('side').classList.remove('open');
+    enhancedNav();
+    enhancedRender();
+    return;
+  }
+  if (id === 'championship') {
+    current = id;
+    tab = 'Aufstellung';
+    query = '';
+    statusFilter = '';
+    $('side').classList.remove('open');
+    enhancedNav();
+    enhancedRender();
+    return;
+  }
+  originalGo(id);
+}
+
+function enhancedDashboard() {
+  const records = db.records.filter(record => record.module !== 'teams');
+  const publicCount = records.filter(record =>
+    ['documents', 'guidelines', 'processes'].includes(record.module) &&
+    record.confidentiality === 'Öffentlich' &&
+    ['Genehmigt', 'Abgeschlossen'].includes(record.status)
+  ).length;
+  return heading('Tier 3 Administration', today() + ' · Verwaltung und Freigabe')
+    + '<div class="notice">Tier 3 Arbeitsbereich · Verwalte Fahrer und Rennen, bearbeite Einsendungen und veröffentliche freigegebene Ressourcen für Tier 2.</div>'
+    + `<div class="grid">${metric(records.filter(record => ['applications', 'cases'].includes(record.module) && record.status === 'In Prüfung').length, 'Einsendungen zur Prüfung')}${metric(records.filter(record => record.module === 'championship').length, 'Championship-Aufstellungen')}${metric(records.filter(record => record.module === 'drivers').length, 'Registrierte Fahrer')}${metric(publicCount, 'Öffentliche Ressourcen')}</div>`
+    + '<div class="panel"><h2>Arbeitsbereiche</h2><div class="grid">'
+    + ['championship', 'race', 'drivers', 'applications', 'cases', 'processes', 'guidelines', 'documents', 'quickdocs'].map(module =>
+      `<button style="text-align:left" onclick="go('${module}')"><strong>${esc(label(module))}</strong><br><span class="muted">${module === 'quickdocs' ? (db.quickdocs || []).length : records.filter(record => record.module === module).length} Einträge</span></button>`
+    ).join('')
+    + '</div></div><div class="panel"><h2>Tier 2 Portal prüfen</h2><p class="muted">Wechsle die Ansicht oben rechts. Tier 2 kann freigegebene öffentliche Ressourcen abrufen und Vorgänge einreichen.</p></div>'
+    + logView();
+}
+
+function processOptions(selected = '', publishedOnly = false) {
+  return db.records.filter(record =>
+    record.module === 'processes' &&
+    record.status !== 'Archiviert' &&
+    (!publishedOnly || (record.confidentiality === 'Öffentlich' && ['Genehmigt', 'Abgeschlossen'].includes(record.status)))
+  ).map(record =>
+    `<option value="${esc(record.id)}" ${record.id === selected ? 'selected' : ''}>${esc(record.title)} (${esc(record.id)})</option>`
+  ).join('');
+}
+
+function saveProcessAndBuildForm() {
+  const form = $('recordForm');
+  form.dataset.openProcessBuilder = 'true';
+  form.requestSubmit();
+  setTimeout(() => delete form.dataset.openProcessBuilder, 0);
+}
+
+function processFormTemplate(process) {
+  const topic = `${process.type || ''} ${process.title || ''}`.toLocaleLowerCase('de');
+  const field = (label, type = 'text', required = true, options = []) => ({ label, type, required, options });
+  if (/disziplin|untersuch|steward|einspruch|appeal|vorfall/.test(topic)) {
+    return {
+      name: 'Untersuchung / Einspruch',
+      steps: [
+        { title: 'Fall und Beteiligte', fields: [field('Aktenzeichen / Referenz'), field('Rennen oder Ereignis'), field('Datum des Ereignisses', 'date'), field('Beteiligte Personen', 'textarea')] },
+        { title: 'Sachverhalt und Nachweise', fields: [field('Beschreibung des Vorfalls', 'textarea'), field('Beweismittel oder Links', 'textarea'), field('Stellungnahme', 'textarea', false)] },
+        { title: 'Antrag und Erklärung', fields: [field('Gewünschte Prüfung', 'select', true, ['Untersuchung', 'Einspruch', 'Überprüfung einer Strafe', 'Sonstiges']), field('Gewünschte Lösung', 'textarea'), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  if (/rennen|renn|race|event|strecke/.test(topic)) {
+    return {
+      name: 'Rennbetrieb',
+      steps: [
+        { title: 'Veranstaltung und Anmeldung', fields: [field('Rennveranstaltung'), field('Rennformat', 'select', true, ['Rennen', 'Sprint', 'Qualifying', 'Training']), field('Veranstaltungsdatum', 'date'), field('Fahrer oder Team')] },
+        { title: 'Anliegen zum Rennbetrieb', fields: [field('Thema', 'select', true, ['Anmeldung', 'Vorfall', 'Ergebnis', 'Strafe', 'Technisches Problem', 'Sonstiges']), field('Beschreibung', 'textarea'), field('Zeitpunkt oder Session')] },
+        { title: 'Nachweise und Erklärung', fields: [field('Nachweise / Links', 'textarea', false), field('Gewünschte Massnahme', 'textarea'), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  if (/personal|mitarbeiter|bewerbung|onboarding|offboarding|schulung|abwesenheit/.test(topic)) {
+    return {
+      name: 'Personalverwaltung',
+      steps: [
+        { title: 'Person und Anliegen', fields: [field('Name der Person'), field('Rolle oder Bereich'), field('Anliegen', 'select', true, ['Bewerbung', 'Onboarding', 'Offboarding', 'Schulung', 'Abwesenheit', 'Evaluation', 'Sonstiges'])] },
+        { title: 'Details und Zeitraum', fields: [field('Gewünschtes Datum', 'date'), field('Beschreibung / Begründung', 'textarea'), field('Kontakt-E-Mail', 'email', false)] },
+        { title: 'Unterlagen und Bestätigung', fields: [field('Beigefügte Unterlagen oder Links', 'textarea', false), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  if (/lizenz|license|fahrer|driver|einstufung/.test(topic)) {
+    return {
+      name: 'Fahrer- und Lizenzantrag',
+      steps: [
+        { title: 'Fahrerangaben', fields: [field('Name des Fahrers'), field('Lizenznummer'), field('Aktuelles Team', 'text', false), field('Division oder Einstufung')] },
+        { title: 'Beantragte Änderung', fields: [field('Anliegen', 'select', true, ['Neue Lizenz', 'Lizenzverlängerung', 'Divisionseinstufung', 'Fahrerwechsel', 'Ausnahme', 'Sonstiges']), field('Gewünschtes Wirksamkeitsdatum', 'date'), field('Begründung', 'textarea')] },
+        { title: 'Nachweise', fields: [field('Erfahrung / Qualifikationen', 'textarea', false), field('Zusätzliche Unterlagen oder Links', 'textarea', false), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  if (/budget|finanz|sponsor|zahlung|rechnung/.test(topic)) {
+    return {
+      name: 'Budget und Finanzen',
+      steps: [
+        { title: 'Antragstellende und Budget', fields: [field('Team oder antragstellende Person'), field('Budgetbereich'), field('Betrag', 'number'), field('Währung', 'select', true, ['EUR', 'CHF', 'USD', 'Virtuelle Credits'])] },
+        { title: 'Begründung und Wirkung', fields: [field('Verwendungszweck', 'textarea'), field('Erwarteter Nutzen', 'textarea'), field('Benötigt bis', 'date', false)] },
+        { title: 'Belege und Bestätigung', fields: [field('Belege oder Links', 'textarea', false), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  if (/genehmig|bewillig|freigabe|ausnahme/.test(topic)) {
+    return {
+      name: 'Genehmigungsantrag',
+      steps: [
+        { title: 'Antrag und Zuständigkeit', fields: [field('Antragstellende Person oder Team'), field('Beantragte Genehmigung', 'select', true, ['Ausnahmegenehmigung', 'Vertragsfreigabe', 'Teilnahme', 'Ressource / Budget', 'Sonstiges']), field('Gewünschtes Datum', 'date', false)] },
+        { title: 'Begründung und Auswirkungen', fields: [field('Sachverhalt und Begründung', 'textarea'), field('Auswirkungen / Risiken', 'textarea'), field('Betroffene Personen oder Bereiche', 'textarea', false)] },
+        { title: 'Nachweise und Bestätigung', fields: [field('Unterlagen oder Links', 'textarea', false), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+      ]
+    };
+  }
+  return {
+    name: 'Allgemeiner Verwaltungsprozess',
+    steps: [
+      { title: 'Antragstellende und Bereich', fields: [field('Name der antragstellenden Person'), field('Abteilung / Team'), field('Kontakt-E-Mail', 'email', false), field('Anliegen', 'select', true, ['Lizenz', 'Teamverwaltung', 'Einspruch', 'Ausnahme', 'Dokument', 'Sonstiges'])] },
+      { title: 'Antrag beschreiben', fields: [field('Beschreibung des Anliegens', 'textarea'), field('Gewünschtes Ergebnis', 'textarea'), field('Benötigt bis', 'date', false)] },
+      { title: 'Unterlagen und Bestätigung', fields: [field('Ergänzende Unterlagen oder Links', 'textarea', false), field('Angaben bestätigt', 'select', true, ['Ja'])] }
+    ]
+  };
+}
+
+function createProcessWithForm() {
+  if (tier2()) {
+    toast('Prozesse können nur im Tier-3-Bereich angelegt werden.');
+    return;
+  }
+  createProcessFormAfterSave = true;
+  enhancedEdit(null, 'processes');
+}
+
+function openProcessFormBuilder(id) {
+  if (tier2()) {
+    toast('Prozessformulare können nur im Tier-3-Bereich gestaltet werden.');
+    return;
+  }
+  const process = db.records.find(record => record.id === id && record.module === 'processes');
+  if (!process) {
+    toast('Prozess nicht gefunden. Speichere den Prozess zuerst.');
+    return;
+  }
+  processFormDraftId = id;
+  const template = processFormTemplate(process);
+  const savedSteps = process.processFormSteps || [];
+  const hasSavedFields = savedSteps.some(step => (step.fields || []).length);
+  processFormDraft = hasSavedFields ? JSON.parse(JSON.stringify(savedSteps)) : template.steps;
+  renderProcessFormBuilder();
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function loadProcessFormTemplate() {
+  const process = db.records.find(record => record.id === processFormDraftId);
+  if (!process || !confirm('Die aktuellen Formularschritte im Entwurf durch die thematische Kategorievorlage ersetzen?')) return;
+  processFormDraft = JSON.parse(JSON.stringify(processFormTemplate(process).steps));
+  renderProcessFormBuilder();
+}
+
+function renderProcessFormBuilder() {
+  const process = db.records.find(record => record.id === processFormDraftId);
+  if (!process) return;
+  const template = processFormTemplate(process);
+  $('modal').innerHTML = `<form id="processFormBuilder"><div class="top"><div><h2>Prozessformular gestalten</h2><span class="muted">${esc(process.title)} · ${esc(process.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><p class="notice">Formularvorschlag: <strong>${esc(template.name)}</strong> (Kategorie: ${esc(process.type || 'Allgemein')}). Passe die vorgeschlagenen Felder und Schritte an deinen konkreten Prozess an.</p><div class="toolbar"><span class="muted">Die Vorlage kann jederzeit auf die Prozesskategorie zurückgesetzt werden.</span><button type="button" onclick="loadProcessFormTemplate()">Kategorievorlage laden</button></div><div id="processFormSteps">${processFormDraft.map((step, stepIndex) => `<section class="panel process-form-step" data-step-index="${stepIndex}"><div class="toolbar"><h3>Schritt ${stepIndex + 1}</h3><button type="button" class="danger" onclick="removeProcessFormStep(${stepIndex})">Schritt entfernen</button></div><label>Schrittüberschrift<input data-process-step-title value="${esc(step.title || '')}" placeholder="z. B. Angaben zum Antragsteller"></label><div class="process-form-fields">${(step.fields || []).map((field, fieldIndex) => processBuilderField(stepIndex, fieldIndex, field)).join('')}</div><button type="button" onclick="addProcessFormField(${stepIndex})">+ Feld zu diesem Schritt</button></section>`).join('')}</div><div class="toolbar"><button type="button" onclick="addProcessFormStep()">+ Weiteren Schritt hinzufügen</button><span class="muted">${processFormDraft.length} Schritt(e)</span></div><div class="actions"><button type="button" onclick="$('modal').close()">Abbrechen</button><button type="submit" class="primary">Formular speichern</button></div></form>`;
+  $('processFormBuilder').onsubmit = event => {
+    event.preventDefault();
+    syncProcessFormDraft();
+    if (!processFormDraft.length || processFormDraft.some(step => !step.title.trim() || !step.fields.length || step.fields.some(field => !field.label.trim() || (field.type === 'select' && !field.options.length)))) {
+      alert('Jeder Schritt braucht eine Überschrift und mindestens ein Feld. Auswahlfelder brauchen mindestens eine Option.');
+      return;
+    }
+    process.processFormSteps = processFormDraft;
+    process.updated = now();
+    save('Prozessformular gespeichert: ' + process.id);
+    $('modal').close();
+    render();
+    toast('Mehrschrittformular gespeichert');
+  };
+}
+
+function processBuilderField(stepIndex, fieldIndex, field = {}) {
+  return `<div class="panel process-form-field" data-field-index="${fieldIndex}"><div class="formgrid"><label>Feldname<input data-process-field-label value="${esc(field.label || '')}" placeholder="z. B. Begründung"></label><label>Feldtyp<select data-process-field-type onchange="toggleProcessFieldOptions(this)">${['text', 'textarea', 'email', 'date', 'number', 'select'].map(type => `<option value="${type}" ${field.type === type ? 'selected' : ''}>${type === 'textarea' ? 'Langer Text' : type === 'select' ? 'Auswahlliste' : type === 'email' ? 'E-Mail' : type === 'date' ? 'Datum' : type === 'number' ? 'Zahl' : 'Kurzer Text'}</option>`).join('')}</select></label><label data-process-options ${field.type === 'select' ? '' : 'hidden'}>Auswahlmöglichkeiten (eine pro Zeile)<textarea data-process-field-options>${esc((field.options || []).join('\\n'))}</textarea></label><label><input data-process-field-required type="checkbox" style="width:auto" ${field.required ? 'checked' : ''}> Pflichtfeld</label><div><button type="button" class="danger" onclick="removeProcessFormField(${stepIndex},${fieldIndex})">Feld entfernen</button></div></div></div>`;
+}
+
+function syncProcessFormDraft() {
+  const steps = $('processFormSteps');
+  if (!steps) return;
+  processFormDraft = [...steps.querySelectorAll('.process-form-step')].map(step => ({
+    title: step.querySelector('[data-process-step-title]').value.trim(),
+    fields: [...step.querySelectorAll('.process-form-field')].map(field => ({
+      label: field.querySelector('[data-process-field-label]').value.trim(),
+      type: field.querySelector('[data-process-field-type]').value,
+      required: field.querySelector('[data-process-field-required]').checked,
+      options: field.querySelector('[data-process-field-options]').value.split('\n').map(option => option.trim()).filter(Boolean)
+    }))
+  }));
+}
+
+function addProcessFormStep() {
+  syncProcessFormDraft();
+  processFormDraft.push({ title: `Schritt ${processFormDraft.length + 1}`, fields: [] });
+  renderProcessFormBuilder();
+}
+
+function removeProcessFormStep(index) {
+  syncProcessFormDraft();
+  processFormDraft.splice(index, 1);
+  renderProcessFormBuilder();
+}
+
+function addProcessFormField(stepIndex) {
+  syncProcessFormDraft();
+  processFormDraft[stepIndex].fields.push({ label: '', type: 'text', required: false, options: [] });
+  renderProcessFormBuilder();
+}
+
+function removeProcessFormField(stepIndex, fieldIndex) {
+  syncProcessFormDraft();
+  processFormDraft[stepIndex].fields.splice(fieldIndex, 1);
+  renderProcessFormBuilder();
+}
+
+function toggleProcessFieldOptions(select) {
+  const options = select.closest('.process-form-field').querySelector('[data-process-options]');
+  options.hidden = select.value !== 'select';
+}
+
+function processFormManagementPanel() {
+  const processes = db.records.filter(record => record.module === 'processes' && record.status !== 'Archiviert');
+  return `<div class="panel"><div class="toolbar"><div><h2>Formulare zu Prozessen</h2><p class="muted">Jeder Prozess kann ein eigenes, thematisch angepasstes Mehrschrittformular besitzen.</p></div><button onclick="go('process-workspace')">Prozesse anlegen und ausführen</button></div>${processes.map(process => `<div class="toolbar"><div><strong>${esc(process.title)}</strong><div class="muted">${process.processFormSteps?.length || 0} Formularschritt(e) · ${esc(process.id)}</div></div><div><button onclick="openProcessFormBuilder('${process.id}')">${process.processFormSteps?.length ? 'Formular bearbeiten' : 'Formular erstellen'}</button> <button onclick="openProcessKnowledgebase('${process.id}')">Wissensseite</button></div></div>`).join('') || '<p class="muted">Lege zuerst einen Prozess an.</p>'}</div>`;
+}
+
+function processWorkspacePage() {
+  const processes = db.records.filter(record => record.module === 'processes' && record.status !== 'Archiviert');
+  return heading('Prozess anlegen', 'Prozesse erstellen, passende Formulare gestalten und Abläufe testen', '<button class="primary" onclick="createProcessWithForm()">+ Prozess erstellen</button>')
+    + '<div class="notice">Beim Erstellen eines Prozesses kannst du direkt ein passendes Mehrschrittformular anlegen. Die Formularfelder werden anhand von Kategorie und Thema vorgeschlagen und bleiben bearbeitbar.</div>'
+    + `<div class="panel"><h2>Prozesse verwalten und ausführen</h2>${processes.length ? `<div class="process-workspace-list">${processes.map(process => `<article class="panel process-workspace-card"><div><h3>${esc(process.title)}</h3><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p><p>${esc(process.notes || process.requirements || 'Keine Kurzbeschreibung hinterlegt.')}</p><p class="muted">${process.processFormSteps?.length || 0} Formularschritt(e)</p></div><div class="actions"><button onclick="edit('${process.id}')">Prozess bearbeiten</button><button onclick="openProcessFormBuilder('${process.id}')">${process.processFormSteps?.length ? 'Formular gestalten' : 'Formular erstellen'}</button><button onclick="openProcessKnowledgebase('${process.id}')">Knowledgebase</button>${process.processFormSteps?.length ? `<button class="primary" onclick="startProcessForm('${process.id}')">Ausführen</button>` : ''}</div></article>`).join('')}</div>` : '<p class="muted">Noch keine Prozesse angelegt. Starte mit „Prozess erstellen“.</p>'}</div>`;
+}
+
+function processKnowledgebaseRecords() {
+  return tier2()
+    ? publicResources('processes')
+    : db.records.filter(record => record.module === 'processes' && record.status !== 'Archiviert');
+}
+
+function processKnowledgebasePage() {
+  const processes = processKnowledgebaseRecords();
+  return heading('Prozess Knowledgebase', 'Prozessbeschreibungen und Arbeitsschritte nachlesen')
+    + (tier2() ? tier2Notice() : '<div class="notice">Tier 3 sieht alle aktiven Prozesse. Tier 2 erhält nur öffentlich freigegebene Prozesse.</div>')
+    + `<div class="panel"><div class="toolbar"><div><h2>Verfügbare Prozesse</h2><p class="muted">Wähle einen Prozess, um Zweck, Voraussetzungen, Schritte und Abschlussbedingungen zu lesen.</p></div><input style="max-width:320px" placeholder="Prozesse durchsuchen" oninput="filterProcessKnowledgebase(this.value)"></div><div id="processKnowledgebaseList" class="process-knowledgebase-grid">${processes.map(process => `<button class="panel process-knowledgebase-card" data-process-search="${esc(`${process.title} ${process.type} ${process.notes || ''}`.toLocaleLowerCase('de'))}" onclick="openProcessKnowledgebase('${process.id}')"><strong>${esc(process.title)}</strong><span class="muted">${esc(process.type)} · ${esc(process.id)}</span><span>${esc(process.notes || process.requirements || 'Prozessbeschreibung öffnen')}</span></button>`).join('') || '<p class="muted">Keine freigegebenen Prozesse verfügbar.</p>'}</div></div>`;
+}
+
+function filterProcessKnowledgebase(value) {
+  const query = value.toLocaleLowerCase('de').trim();
+  $('processKnowledgebaseList')?.querySelectorAll('[data-process-search]').forEach(card => {
+    card.hidden = !card.dataset.processSearch.includes(query);
+  });
+}
+
+function knowledgebaseSection(title, value) {
+  const lines = String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!lines.length) return '';
+  return `<section class="process-kb-section"><h3>${esc(title)}</h3>${lines.length > 1 ? `<ol>${lines.map(line => `<li>${esc(line.replace(/^\d+[.)]\s*/, ''))}</li>`).join('')}</ol>` : `<p>${esc(lines[0])}</p>`}</section>`;
+}
+
+function openProcessKnowledgebase(id) {
+  const process = processKnowledgebaseRecords().find(record => record.id === id);
+  if (!process) {
+    toast('Dieser Prozess ist in der Knowledgebase nicht verfügbar.');
+    return;
+  }
+  const formSteps = process.processFormSteps || [];
+  $('modal').innerHTML = `<div class="top"><div><h2>${esc(process.title)}</h2><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="process-kb-content">${knowledgebaseSection('Zweck und Beschreibung', process.notes)}${knowledgebaseSection('Voraussetzungen und Pflichtdokumente', process.requirements)}${knowledgebaseSection('Prozessschritte', process.steps)}${knowledgebaseSection('Zuständigkeit und Genehmigung', process.approval)}${knowledgebaseSection('Abschlussbedingungen', process.completion)}${formSteps.length ? `<section class="process-kb-section"><h3>Zugeordnetes Formular</h3>${formSteps.map((step, index) => `<div class="panel"><strong>Schritt ${index + 1}: ${esc(step.title)}</strong><ul>${(step.fields || []).map(field => `<li>${esc(field.label)}${field.required ? ' · Pflichtfeld' : ''}${field.type === 'select' ? ` · Auswahl: ${esc((field.options || []).join(', '))}` : ''}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}${!process.notes && !process.requirements && !process.steps && !process.approval && !process.completion && !formSteps.length ? '<p class="muted">Für diesen Prozess ist noch kein Inhalt hinterlegt.</p>' : ''}</div><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button>${!tier2() ? `<button type="button" onclick="edit('${process.id}')">Prozess bearbeiten</button>${formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozess ausführen</button>` : ''}` : formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : ''}</div>`;
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function startProcessForm(id) {
+  const process = tier2()
+    ? publicResources('processes').find(record => record.id === id)
+    : db.records.find(record => record.id === id && record.module === 'processes' && record.status !== 'Archiviert');
+  if (!process?.processFormSteps?.length) {
+    toast('Für diesen Prozess ist kein freigegebenes Formular verfügbar.');
+    return;
+  }
+  processFormState = { processId: id, stepIndex: 0, answers: {} };
+  renderProcessFormStep();
+}
+
+function processFormFieldMarkup(field, name, value = '') {
+  const required = field.required ? 'required' : '';
+  const label = `${esc(field.label)}${field.required ? ' *' : ''}`;
+  const escapedValue = esc(value);
+  if (field.type === 'textarea') return `<label class="wide">${label}<textarea name="${name}" ${required}>${escapedValue}</textarea></label>`;
+  if (field.type === 'select') return `<label>${label}<select name="${name}" ${required}><option value="">— Bitte auswählen —</option>${(field.options || []).map(option => `<option value="${esc(option)}" ${option === value ? 'selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
+  return `<label>${label}<input name="${name}" type="${['text', 'email', 'date', 'number'].includes(field.type) ? field.type : 'text'}" value="${escapedValue}" ${required}></label>`;
+}
+
+function captureProcessFormStep() {
+  if (!processFormState) return;
+  const process = db.records.find(record => record.id === processFormState.processId);
+  const step = process?.processFormSteps?.[processFormState.stepIndex];
+  if (!step || !$('processStepForm')) return;
+  const data = new FormData($('processStepForm'));
+  step.fields.forEach((field, index) => {
+    processFormState.answers[`${processFormState.stepIndex}_${index}`] = data.get(`field_${index}`) || '';
+  });
+}
+
+function renderProcessFormStep() {
+  if (!processFormState) return;
+  const process = db.records.find(record => record.id === processFormState.processId);
+  if (!process) {
+    toast('Der Prozess wurde nicht gefunden.');
+    $('modal').close();
+    return;
+  }
+  const steps = process.processFormSteps;
+  const stepIndex = processFormState.stepIndex;
+  const step = steps[stepIndex];
+  const isLast = stepIndex === steps.length - 1;
+  $('modal').innerHTML = `<form id="processStepForm"><div class="top"><div><h2>${esc(process.title)}</h2><span class="muted">Schritt ${stepIndex + 1} von ${steps.length} · ${esc(process.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><progress value="${stepIndex + 1}" max="${steps.length}" style="width:100%;height:10px"></progress><section class="panel"><h3>${esc(step.title)}</h3><div class="formgrid">${step.fields.map((field, index) => processFormFieldMarkup(field, `field_${index}`, processFormState.answers[`${stepIndex}_${index}`])).join('')}</div></section><div class="actions">${stepIndex ? '<button type="button" onclick="previousProcessFormStep()">Zurück</button>' : ''}<button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">${isLast ? 'Absenden' : 'Weiter'}</button></div></form>`;
+  $('processStepForm').onsubmit = event => {
+    event.preventDefault();
+    captureProcessFormStep();
+    if (!isLast) {
+      processFormState.stepIndex += 1;
+      renderProcessFormStep();
+      return;
+    }
+    submitProcessForm();
+  };
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function previousProcessFormStep() {
+  captureProcessFormStep();
+  if (!processFormState || processFormState.stepIndex <= 0) return;
+  processFormState.stepIndex -= 1;
+  renderProcessFormStep();
+}
+
+function formatProcessSubmissionContent(processName, steps, answers) {
+  return `Prozess: ${processName}\n\n${steps.map((step, stepIndex) =>
+    `${step.title}\n${step.fields.map((field, fieldIndex) =>
+      `${field.label}: ${answers[`${stepIndex}_${fieldIndex}`] ?? '—'}`
+    ).join('\n')}`
+  ).join('\n\n')}`;
+}
+
+function submitProcessForm() {
+  const process = db.records.find(record => record.id === processFormState?.processId);
+  if (!process) {
+    toast('Der Prozess wurde nicht gefunden.');
+    return;
+  }
+  const processFormSnapshot = JSON.parse(JSON.stringify(process.processFormSteps));
+  const formAnswers = { ...processFormState.answers };
+  const answers = formatProcessSubmissionContent(process.title, processFormSnapshot, formAnswers);
+  const item = {
+    module: 'applications',
+    type: 'Formulareingabe',
+    title: `${process.title} – ${today()}`,
+    status: 'In Prüfung',
+    owner: 'Tier 3',
+    confidentiality: 'Intern',
+    reference: process.id,
+    processId: process.id,
+    processName: process.title,
+    content: answers,
+    documentContent: answers,
+    processFormSnapshot,
+    formAnswers,
+    notes: answers,
+    submittedBy: db.viewRole,
+    created: now(),
+    updated: now(),
+    id: `APP-${new Date().getFullYear()}-${String(++db.seq).padStart(5, '0')}`
+  };
+  db.records.push(item);
+  save('Prozessformular eingereicht: ' + item.id);
+  processFormState = null;
+  $('modal').close();
+  render();
+  toast('Anfrage an Tier 3 gesendet');
+}
+
+function processSubmissionDocumentMarkup(record) {
+  const signature = record.signature;
+  return `<article class="process-submission-document"><div class="psd-brand">ZFC | IMS <span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="psd-status">${signature ? 'OFFIZIELL UNTERSCHRIEBEN' : 'ENTWURF · NICHT UNTERSCHRIEBEN'}</p><h1>${esc(record.title)}</h1><p class="psd-reference">${esc(record.id)} · ${esc(record.processName || record.processId || '')}</p><div class="psd-content">${esc(record.documentContent || record.content || '')}</div><div class="psd-signature">${signature ? `<span class="psd-script">${esc(signature.signedBy)}</span><strong>${esc(signature.signedBy)}</strong><span>Leitung Tier 3 · ${esc(new Date(signature.signedAt).toLocaleDateString('de-DE'))}</span>` : '<span>Unterschrift Tier-3-Leitung: noch nicht abgelegt</span>'}</div></article>`;
+}
+
+function printProcessSubmissionDocument(id) {
+  const record = db.records.find(item => item.id === id && item.module === 'applications');
+  if (!record) {
+    toast('Die Prozesseinreichung wurde nicht gefunden.');
+    return;
+  }
+  $('printsheet').innerHTML = `<style>.printsheet{font:14px/1.6 Arial,sans-serif;white-space:normal;color:#192638}.process-submission-document{max-width:180mm;margin:0 auto;padding:10mm}.psd-brand{font-weight:800;letter-spacing:1px;border-bottom:2px solid #18365d;padding-bottom:12px}.psd-brand span{float:right;font-size:10px;font-weight:400}.psd-status{font-size:10px;letter-spacing:1px;color:#526174;margin-top:24px}.process-submission-document h1{font-size:24px;margin:12px 0}.psd-reference{color:#526174;font-size:12px}.psd-content{white-space:pre-wrap;min-height:180px;margin:28px 0}.psd-signature{margin-top:60px;border-top:1px solid #9aa7b6;padding-top:10px;display:flex;flex-direction:column;gap:3px;font-size:11px}.psd-script{font:italic 28px cursive;color:#18365d}.psd-signature span:last-child{color:#667487}@media print{@page{size:A4;margin:18mm}}</style>${processSubmissionDocumentMarkup(record)}`;
+  window.print();
+}
+
+function previewProcessSubmission(id) {
+  const record = db.records.find(item => item.id === id && item.module === 'applications');
+  if (!record) {
+    toast('Die Prozesseinreichung wurde nicht gefunden.');
+    return;
+  }
+  $('modal').innerHTML = `<style>.process-submission-document{background:#fff;color:#192638;max-width:760px;min-height:580px;margin:0 auto;padding:42px;box-shadow:0 6px 24px #17263a1c;font:14px/1.6 Arial,sans-serif}.psd-brand{font-weight:800;letter-spacing:1px;border-bottom:2px solid #18365d;padding-bottom:12px}.psd-brand span{float:right;font-size:10px;font-weight:400}.psd-status{font-size:10px;letter-spacing:1px;color:#526174;margin-top:24px}.process-submission-document h1{font-size:24px;margin:12px 0}.psd-reference{color:#526174;font-size:12px}.psd-content{white-space:pre-wrap;min-height:180px;margin:28px 0}.psd-signature{margin-top:60px;border-top:1px solid #9aa7b6;padding-top:10px;display:flex;flex-direction:column;gap:3px;font-size:11px}.psd-script{font:italic 28px cursive;color:#18365d}.psd-signature span:last-child{color:#667487}.psd-preview-wrap{background:#e9edf3;padding:18px;max-height:68vh;overflow:auto}</style><div class="top"><div><h2>Dokumentvorschau</h2><p class="muted">${esc(record.title)} · ${esc(record.id)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="psd-preview-wrap">${processSubmissionDocumentMarkup(record)}</div><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button><button type="button" onclick="printProcessSubmissionDocument('${record.id}')">Drucken / PDF</button>${tier2() ? '' : `<button type="button" onclick="openProcessSubmissionEditor('${record.id}')">Bearbeiten</button>${record.signature ? '' : `<button class="primary" type="button" onclick="openProcessSignatureDialog('${record.id}')">Unterschrift ablegen</button>`}`}</div>`;
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function openProcessSubmissionEditor(id) {
+  if (tier2()) {
+    toast('Prozess-Einreichungen können nur im Tier-3-Bereich bearbeitet werden.');
+    return;
+  }
+  const record = db.records.find(item => item.id === id && item.module === 'applications' && item.type === 'Formulareingabe');
+  if (!record) {
+    toast('Die Prozesseinreichung wurde nicht gefunden.');
+    return;
+  }
+  const steps = Array.isArray(record.processFormSnapshot) ? record.processFormSnapshot : [];
+  const answers = record.formAnswers || {};
+  const documentContent = record.documentContent || record.content || '';
+  $('modal').innerHTML = `<form id="processSubmissionEdit"><div class="top"><div><h2>Prozessformular bearbeiten</h2><span class="muted">${esc(record.processName || record.processId || '')} · ${esc(record.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><p class="notice">Die ursprünglichen Formularschritte und Antworten sind hier wieder geöffnet. Du kannst Formularangaben und den daraus entstehenden Dokumentinhalt anpassen.</p>${steps.length ? steps.map((step, stepIndex) => `<section class="panel"><h3>${esc(step.title)}</h3><div class="formgrid">${(step.fields || []).map((field, fieldIndex) => processFormFieldMarkup(field, `answer_${stepIndex}_${fieldIndex}`, answers[`${stepIndex}_${fieldIndex}`] ?? '')).join('')}</div></section>`).join('') : '<p class="muted">Für diese ältere Einreichung sind keine strukturierten Formularfelder gespeichert. Der Dokumentinhalt bleibt bearbeitbar.</p>'}<label class="wide">Dokumenteninhalt bearbeiten<textarea name="documentContent" required>${esc(documentContent)}</textarea></label><div class="actions"><button type="button" onclick="previewProcessSubmission('${record.id}')">Vorschau / PDF</button><button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">Änderungen speichern</button></div></form>`;
+  $('processSubmissionEdit').onsubmit = event => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const updatedAnswers = { ...answers };
+    steps.forEach((step, stepIndex) => (step.fields || []).forEach((field, fieldIndex) => {
+      updatedAnswers[`${stepIndex}_${fieldIndex}`] = formData.get(`answer_${stepIndex}_${fieldIndex}`) || '';
+    }));
+    const updatedContent = String(formData.get('documentContent') || '').trim();
+    const changed = updatedContent !== documentContent || JSON.stringify(updatedAnswers) !== JSON.stringify(answers);
+    const signatureInvalidated = changed && Boolean(record.signature);
+    record.formAnswers = updatedAnswers;
+    record.documentContent = updatedContent;
+    record.content = updatedContent;
+    record.notes = updatedContent;
+    record.updated = now();
+    if (signatureInvalidated) {
+      delete record.signature;
+      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+    }
+    save('Prozessformular bearbeitet: ' + record.id);
+    $('modal').close();
+    enhancedRender();
+    toast(signatureInvalidated ? 'Änderungen gespeichert; die frühere Unterschrift wurde aufgehoben.' : 'Änderungen gespeichert');
+  };
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function openProcessSignatureDialog(id) {
+  if (tier2()) {
+    toast('Unterschriften können nur im Tier-3-Bereich abgelegt werden.');
+    return;
+  }
+  const record = db.records.find(item => item.id === id && item.module === 'applications' && item.type === 'Formulareingabe');
+  if (!record) {
+    toast('Die Prozesseinreichung wurde nicht gefunden.');
+    return;
+  }
+  if (record.signature) {
+    toast('Dieses Dokument ist bereits unterschrieben. Bearbeite es zuerst, um eine neue Unterschrift anzufordern.');
+    return;
+  }
+  $('modal').innerHTML = `<form id="processSignatureForm"><div class="top"><div><h2>Unterschrift ablegen</h2><span class="muted">${esc(record.title)} · ${esc(record.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><p class="notice">Die Unterschrift wird nicht automatisch gesetzt. Prüfe das Dokument und bestätige das Ablegen manuell als Tier-3-Leitung.</p><div class="panel">${processSubmissionDocumentMarkup(record)}</div><label>Name der Tier-3-Leitung *<input name="signedBy" required autocomplete="name"></label><label style="margin-top:12px"><input name="confirmSignature" type="checkbox" required style="width:auto"> Ich bestätige, dass ich dieses Dokument manuell unterschreibe.</label><div class="actions"><button type="button" onclick="openProcessSubmissionEditor('${record.id}')">Dokument bearbeiten</button><button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">Unterschrift ablegen</button></div></form>`;
+  $('processSignatureForm').onsubmit = event => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const signedBy = String(formData.get('signedBy') || '').trim();
+    if (!signedBy || !formData.get('confirmSignature')) {
+      toast('Name und manuelle Bestätigung sind erforderlich.');
+      return;
+    }
+    record.signature = { signedBy, signedAt: now() };
+    record.status = 'Genehmigt';
+    record.updated = now();
+    save('Prozessdokument unterschrieben: ' + record.id);
+    $('modal').close();
+    enhancedRender();
+    toast('Unterschrift abgelegt und Dokument freigegeben');
+  };
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function processSubmissionReviewPanel() {
+  const submissions = db.records.filter(record =>
+    record.module === 'applications' && record.type === 'Formulareingabe'
+  ).sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+  return `<div class="panel"><h2>Prozessformular-Einreichungen</h2><p class="muted">Hier kannst du eingereichte Formulare wieder öffnen, Dokumente bearbeiten und die Unterschrift manuell ablegen.</p>${submissions.length ? `<div class="tablewrap"><table><thead><tr><th>Einreichung</th><th>Prozess</th><th>Status</th><th>Unterschrift</th><th>Aktionen</th></tr></thead><tbody>${submissions.map(record => `<tr><td>${esc(record.title)}<br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.processName || record.processId || '—')}</td><td>${tag(record.status)}</td><td>${record.signature ? `Unterschrieben: ${esc(record.signature.signedBy)}` : 'Noch nicht unterschrieben'}</td><td><button onclick="openProcessSubmissionEditor('${record.id}')">Bearbeiten</button> <button onclick="previewProcessSubmission('${record.id}')">Dokument ansehen</button> ${record.signature ? '' : `<button class="primary" onclick="openProcessSignatureDialog('${record.id}')">Unterschrift ablegen</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Prozessformulare eingereicht.</p>'}</div>`;
+}
+
+function enhancedEdit(id, module) {
+  const existingRecord = db.records.find(record => record.id === id);
+  if (existingRecord?.module === 'applications' && existingRecord.type === 'Formulareingabe') {
+    if (tier2()) {
+      toast('Prozess-Einreichungen können nur im Tier-3-Bereich bearbeitet werden.');
+      return;
+    }
+    openProcessSubmissionEditor(id);
+    return;
+  }
+  originalEdit(id, module);
+  const form = $('recordForm');
+  if (!form) return;
+  const existing = db.records.find(record => record.id === id);
+  const recordModule = existing?.module || module;
+
+  if (recordModule === 'applications' || recordModule === 'cases') {
+    const processField = document.createElement('label');
+    processField.className = 'wide';
+    processField.innerHTML = `Zugehöriger Prozess<select name="processId"><option value="">— Prozess auswählen —</option>${processOptions(existing?.processId, tier2())}</select>`;
+    const processName = document.createElement('input');
+    processName.type = 'hidden';
+    processName.name = 'processName';
+    processField.appendChild(processName);
+    const selector = processField.querySelector('select');
+    const syncProcess = () => {
+      processName.value = db.records.find(record => record.id === selector.value)?.title || '';
+    };
+    selector.addEventListener('change', syncProcess);
+    if (pendingProcessId) selector.value = pendingProcessId;
+    syncProcess();
+    pendingProcessId = '';
+    form.querySelector('.actions').before(processField);
+  }
+
+  if (recordModule === 'processes') {
+    const autoOpenForm = !existing && createProcessFormAfterSave;
+    createProcessFormAfterSave = false;
+    const builderButton = document.createElement('button');
+    builderButton.type = 'button';
+    builderButton.textContent = existing?.processFormSteps?.length ? 'Formular bearbeiten' : 'Formular erstellen';
+    builderButton.onclick = () => existing
+      ? openProcessFormBuilder(existing.id)
+      : saveProcessAndBuildForm();
+    form.querySelector('.actions').insertBefore(builderButton, form.querySelector('.actions').firstChild);
+    if (!existing) {
+      const originalSubmit = form.onsubmit;
+      form.onsubmit = event => {
+        const openBuilder = autoOpenForm || form.dataset.openProcessBuilder === 'true';
+        delete form.dataset.openProcessBuilder;
+        originalSubmit.call(form, event);
+        if (openBuilder) {
+          const createdProcess = db.records[db.records.length - 1];
+          if (createdProcess?.module === 'processes') openProcessFormBuilder(createdProcess.id);
+        }
+      };
+    }
+  }
+
+  if (tier2() && !existing && ['applications', 'cases', 'documents'].includes(recordModule)) {
+    form.querySelector('[name="status"]').value = 'In Prüfung';
+    form.querySelector('[name="owner"]').value = 'Tier 3';
+  }
+
+  if (recordModule !== 'championship') return;
+
+  const driverInput = form.querySelector('[name="driver"]');
+  const eventInput = form.querySelector('[name="event"]');
+  const titleInput = form.querySelector('[name="title"]');
+  const driverLabel = driverInput.closest('label');
+  const eventLabel = eventInput.closest('label');
+  const drivers = db.records.filter(record =>
+    record.module === 'drivers' && record.status !== 'Archiviert' &&
+    !['Gesperrt', 'Entzogen'].includes(record.licenseStatus)
+  );
+  const races = db.records.filter(record => record.module === 'race' && record.status !== 'Archiviert');
+
+  driverLabel.innerHTML = `Fahrer<select name="driver" required><option value="">— Fahrer auswählen —</option>${drivers.map(driver =>
+    `<option value="${esc(driver.title)}" data-id="${esc(driver.id)}" data-team="${esc(driver.team || '')}" data-division="${esc(driver.division || '')}" ${driver.title === existing?.driver ? 'selected' : ''}>${esc(driver.title)}${driver.license ? ` · ${esc(driver.license)}` : ''}</option>`
+  ).join('')}</select>`;
+  eventLabel.innerHTML = `Rennveranstaltung<select name="event" required><option value="">— Rennen aus Race Operations auswählen —</option>${races.map(race =>
+    `<option value="${esc(race.title)}" data-id="${esc(race.id)}" data-date="${esc(race.eventDate || '')}" ${race.id === existing?.raceId ? 'selected' : ''}>${esc(race.title)}${race.eventDate ? ` · ${esc(race.eventDate)}` : ''}</option>`
+  ).join('')}</select>`;
+  const hidden = document.createElement('input');
+  hidden.type = 'hidden';
+  hidden.name = 'raceId';
+  form.querySelector('.actions').before(hidden);
+
+  ['points', 'adjust'].forEach(name => {
+    const input = form.querySelector(`[name="${name}"]`);
+    if (input) input.closest('label').remove();
+  });
+  const position = form.querySelector('[name="position"]');
+  position.min = '1';
+  position.step = '1';
+  position.required = true;
+  position.closest('label').firstChild.textContent = 'Platzierung';
+  const penalty = document.createElement('label');
+  penalty.innerHTML = `Strafpunkte<input name="penaltyPoints" type="number" min="0" step="0.1" value="${esc(existing?.penaltyPoints ?? '')}">`;
+  form.querySelector('.actions').before(penalty);
+  const notes = form.querySelector('[name="notes"]');
+  notes.closest('label').firstChild.textContent = 'Anmerkungen / Strafbegründung';
+
+  const driverSelect = form.querySelector('[name="driver"]');
+  const eventSelect = form.querySelector('[name="event"]');
+  const syncEntry = () => {
+    const driver = driverSelect.selectedOptions[0];
+    const race = eventSelect.selectedOptions[0];
+    hidden.value = race?.dataset.id || '';
+    const driverRecord = drivers.find(item => item.id === driver?.dataset.id);
+    const raceRecord = races.find(item => item.id === race?.dataset.id);
+    if (driverRecord) {
+      form.querySelector('[name="team"]').value = driverRecord.team || '';
+      form.querySelector('[name="division"]').value = driverRecord.division || '';
+    }
+    if (raceRecord?.season) form.querySelector('[name="season"]').value = raceRecord.season;
+    if (driver?.value && race?.value) titleInput.value = `${driver.value} – ${race.value}`;
+  };
+  driverSelect.addEventListener('change', syncEntry);
+  eventSelect.addEventListener('change', syncEntry);
+  if (existing?.title) titleInput.value = existing.title;
+  syncEntry();
+  $('modal').querySelector('.actions').insertAdjacentHTML('afterbegin',
+    `<button type="button" onclick="$('modal').close();go('drivers')">Fahrer verwalten</button><button type="button" onclick="$('modal').close();go('race')">Rennen verwalten</button>`
+  );
+}
+
+function championshipEntries() {
+  return db.records.filter(record =>
+    record.module === 'championship' &&
+    record.type === 'Rennergebnis' &&
+    record.status !== 'Archiviert' &&
+    (!selectedChampionshipRace || record.raceId === selectedChampionshipRace)
+  ).sort((a, b) => Number(a.position || 9999) - Number(b.position || 9999) || String(a.driver).localeCompare(String(b.driver)));
+}
+
+function championshipTable(rows) {
+  const eventColumn = selectedChampionshipRace ? '' : '<th>Veranstaltung</th>';
+  return `<div class="tablewrap"><table><thead><tr><th>Platz</th><th>Fahrer</th>${eventColumn}<th>Team</th><th>Strafpunkte</th><th>Anmerkung</th><th>Aktion</th></tr></thead><tbody>${rows.map(record =>
+    `<tr><td><strong>${esc(record.position || '—')}</strong></td><td>${esc(record.driver || record.title)}</td>${selectedChampionshipRace ? '' : `<td>${esc(db.records.find(race => race.id === record.raceId)?.title || record.event || '—')}</td>`}<td>${esc(record.team || '—')}</td><td>${esc(record.penaltyPoints ?? '—')}</td><td>${esc(record.notes || '—')}</td><td><button onclick="edit('${record.id}')">Bearbeiten</button></td></tr>`
+  ).join('') || `<tr><td colspan="${selectedChampionshipRace ? 6 : 7}" class="muted">Für diese Veranstaltung gibt es noch keine Aufstellung.</td></tr>`}</tbody></table></div>`;
+}
+
+function renderChampionship() {
+  const races = db.records.filter(record => record.module === 'race' && record.status !== 'Archiviert');
+  const rows = championshipEntries();
+  const selectedRace = races.find(record => record.id === selectedChampionshipRace);
+  $('app').innerHTML = heading('Championship Management', 'Rennaufstellungen · Platzierungen und Strafpunkte · ohne Punktewertung')
+    + '<div class="notice">Wähle die Veranstaltung aus Race Operations und trage die registrierten Fahrer, ihre Platzierung und Strafpunkte ein. Die Aufstellung ist zur Weitergabe an die zuständige Stelle vorgesehen; Punkte werden hier nicht berechnet.</div>'
+    + tabs(['Aufstellung', 'Richtlinien', 'Verlauf'])
+    + `<div class="panel"><div class="toolbar"><label style="max-width:480px">Rennveranstaltung<select id="championshipRace" onchange="selectedChampionshipRace=this.value;renderChampionship()"><option value="">Alle Veranstaltungen</option>${races.map(race => `<option value="${esc(race.id)}" ${race.id === selectedChampionshipRace ? 'selected' : ''}>${esc(race.title)}${race.eventDate ? ` · ${esc(race.eventDate)}` : ''}</option>`).join('')}</select></label><div><button onclick="printChampionship()">Aufstellung als PDF / Drucken</button> <button class="primary" onclick="edit(null,'championship')">+ Fahrerplatzierung</button></div></div><p class="muted">${selectedRace ? `${esc(selectedRace.title)} · ${esc(selectedRace.eventDate || 'Datum nicht angegeben')}` : 'Alle erfassten Veranstaltungen'}</p>${championshipTable(rows)}</div>`
+    ;
+  if (tab === 'Richtlinien') $('app').insertAdjacentHTML('beforeend', register(db.records.filter(record => record.module === 'guidelines' && (!record.relatedModule || record.relatedModule === 'championship') && record.status !== 'Archiviert')));
+  if (tab === 'Verlauf') $('app').insertAdjacentHTML('beforeend', logView());
+}
+
+function printChampionship() {
+  const rows = championshipEntries();
+  if (!rows.length) {
+    toast('Für den PDF-Export gibt es keine Einträge.');
+    return;
+  }
+  const race = db.records.find(record => record.id === selectedChampionshipRace);
+  const title = race?.title || 'Championship-Aufstellung';
+  const printEventColumn = selectedChampionshipRace ? '' : '<th>Veranstaltung</th>';
+  $('printsheet').innerHTML = `<style>@media print{.submission{font:11pt/1.45 Arial,sans-serif;color:#17263a}.submission h1{font-size:23pt;color:#142d50}.submission .meta{color:#52657d;margin:8px 0 22px}.submission table{border-collapse:collapse;width:100%;white-space:normal}.submission th{background:#18365d;color:#fff;text-align:left;padding:10px}.submission td{padding:10px;border-bottom:1px solid #d5deea}.submission tr:nth-child(even){background:#f2f5fa}.submission .sign{margin-top:42px;display:flex;justify-content:space-between}}</style><div class="submission"><h1>ZFC | IMS · Championship-Aufstellung</h1><h2>${esc(title)}</h2><div class="meta">Saison: ${esc(rows[0].season || race?.season || '—')} · Division: ${esc(rows[0].division || '—')} · Erstellt: ${esc(today())}<br>Einreichung zur Prüfung und Übernahme in die offiziellen Standings. Diese Aufstellung enthält keine Punktewertung.</div><table><thead><tr><th>Platz</th><th>Fahrer</th>${printEventColumn}<th>Team</th><th>Strafpunkte</th><th>Anmerkungen</th></tr></thead><tbody>${rows.map(record => `<tr><td>${esc(record.position || '—')}</td><td>${esc(record.driver || record.title)}</td>${selectedChampionshipRace ? '' : `<td>${esc(db.records.find(item => item.id === record.raceId)?.title || record.event || '—')}</td>`}<td>${esc(record.team || '—')}</td><td>${esc(record.penaltyPoints ?? '—')}</td><td>${esc(record.notes || '—')}</td></tr>`).join('')}</tbody></table><div class="sign"><span>Eingereicht von: ____________________</span><span>Prüfung / Freigabe: ____________________</span></div></div>`;
+  window.print();
+}
+
+function openChampionshipRace(id) {
+  selectedChampionshipRace = id;
+  go('championship');
+}
+
+function addChampionshipEntry() {
+  edit(null, 'championship');
+}
+
+function raceResultsPanel() {
+  const races = db.records.filter(record => record.module === 'race' && record.status !== 'Archiviert');
+  if (!races.length) return '';
+  return `<div class="panel"><h2>Championship-Aufstellungen zu den Rennen</h2><div class="tablewrap"><table><thead><tr><th>Veranstaltung</th><th>Datum</th><th>Aufstellungen</th><th></th></tr></thead><tbody>${races.map(race => {
+    const count = db.records.filter(record => record.module === 'championship' && record.raceId === race.id && record.status !== 'Archiviert').length;
+    return `<tr><td>${esc(race.title)}</td><td>${esc(race.eventDate || '—')}</td><td>${count}</td><td><button onclick="openChampionshipRace('${race.id}')">Aufstellung öffnen</button></td></tr>`;
+  }).join('')}</tbody></table></div></div>`;
+}
+
+function publicResources(module) {
+  return db.records.filter(record =>
+    record.module === module &&
+    !(module === 'documents' && record.type === 'Tier-2-Formular') &&
+    record.confidentiality === 'Öffentlich' &&
+    ['Genehmigt', 'Abgeschlossen'].includes(record.status)
+  ).sort((a, b) => String(b.updated || b.created || '').localeCompare(String(a.updated || a.created || '')));
+}
+
+function downloadResource(id) {
+  const record = db.records.find(item => item.id === id);
+  if (!record) {
+    toast('Dokument nicht gefunden.');
+    return;
+  }
+  const content = record.content || record.notes || record.steps || record.requirements || 'Kein Dokumentinhalt hinterlegt.';
+  const html = `<!doctype html><html lang="de"><meta charset="utf-8"><title>${esc(record.title)}</title><style>body{font:16px/1.6 Arial,sans-serif;max-width:850px;margin:50px auto;padding:0 24px;color:#192638}h1{color:#18365d}small{color:#607086}article{white-space:pre-wrap;margin-top:30px}</style><h1>${esc(record.title)}</h1><small>${esc(record.id)} · ${esc(record.type)} · Version ${esc(record.version || '1.0')} · ${esc(today())}</small><article>${esc(content)}</article></html>`;
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${record.id}.html`;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function publicResourceTable(records) {
+  return `<div class="tablewrap"><table><thead><tr><th>Titel</th><th>Kategorie</th><th>Referenz</th><th>Zuletzt aktualisiert</th><th></th></tr></thead><tbody>${records.map(record =>
+    `<tr><td><strong>${esc(record.title)}</strong></td><td>${esc(record.type)}</td><td>${esc(record.id)}</td><td>${esc(record.updated || record.created ? new Date(record.updated || record.created).toLocaleDateString('de-DE') : '—')}</td><td><button onclick="printRecord('${record.id}')">Öffnen / PDF</button> <button onclick="downloadResource('${record.id}')">Herunterladen</button></td></tr>`
+  ).join('') || '<tr><td colspan="5" class="muted">Derzeit sind keine öffentlichen Inhalte freigegeben.</td></tr>'}</tbody></table></div>`;
+}
+
+function startPortalProcess(module) {
+  pendingProcessId = $('portalProcess').value;
+  edit(null, module);
+}
+
+function tier2Notice() {
+  return '<div class="notice">Hier findest du von Tier 3 freigegebene Inhalte. Neue Einreichungen werden im lokalen Arbeitsbereich als „In Prüfung“ für Tier 3 abgelegt. Die Rollenansicht ist keine Anmeldung: Daten bleiben in diesem Browser und werden nicht zwischen Geräten synchronisiert.</div>';
+}
+
+function tier2DocumentList() {
+  const documents = publicResources('documents').filter(record =>
+    !tier2DocumentQuery || JSON.stringify(record).toLowerCase().includes(tier2DocumentQuery.toLowerCase())
+  );
+  return `<div class="toolbar"><input style="max-width:420px" placeholder="Dokumente nach Titel, Kategorie oder Referenz durchsuchen" value="${esc(tier2DocumentQuery)}" oninput="tier2DocumentQuery=this.value;document.getElementById('tier2DocumentRows').innerHTML=tier2DocumentTable()"></div><div id="tier2DocumentRows">${tier2DocumentTable(documents)}</div>`;
+}
+
+function tier2DocumentTable(records = publicResources('documents').filter(record =>
+  !tier2DocumentQuery || JSON.stringify(record).toLowerCase().includes(tier2DocumentQuery.toLowerCase())
+)) {
+  return `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Kategorie</th><th>Version</th><th>Aktualisiert</th><th>Aktion</th></tr></thead><tbody>${records.map(record =>
+    `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.type)}</td><td>${esc(record.version || '—')}</td><td>${esc(record.updated || record.created ? new Date(record.updated || record.created).toLocaleDateString('de-DE') : '—')}</td><td><button onclick="printRecord('${record.id}')">Öffnen / PDF</button> <button onclick="downloadResource('${record.id}')">Herunterladen</button></td></tr>`
+  ).join('') || '<tr><td colspan="5" class="muted">Noch keine Dokumente von Tier 3 öffentlich freigegeben.</td></tr>'}</tbody></table></div>`;
+}
+
+function quickLayout(id) {
+  return quickLayouts.find(layout => layout.id === id);
+}
+
+function quickLayoutSvg(layoutId) {
+  const layout = quickLayout(layoutId);
+  if (!layout) return '';
+  let detail = '<rect x="17" y="46" width="102" height="4" rx="2" fill="#d9e1eb"/><rect x="17" y="59" width="84" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="75" width="102" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="84" width="95" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="103" width="102" height="30" rx="2" fill="#f3f6fa"/><rect x="17" y="143" width="43" height="3" rx="1.5" fill="#d9e1eb"/>';
+  if (layout.kind === 'certificate') detail = '<rect x="11" y="22" width="114" height="143" rx="4" fill="none" stroke="#c6a85c" stroke-width="2"/><circle cx="68" cy="72" r="13" fill="#f2e7c8" stroke="#c6a85c" stroke-width="2"/><path d="M47 98h42M39 108h58M48 119h40M52 145h32" stroke="#d7c58d" stroke-width="3"/>';
+  if (layout.kind === 'table' || layout.kind === 'finance') detail = '<rect x="17" y="48" width="102" height="77" fill="#fff" stroke="#cbd5e1"/><path d="M17 61h102M17 77h102M17 93h102M17 109h102M51 48v77M89 48v77" stroke="#cbd5e1"/><rect x="17" y="48" width="102" height="13" fill="#eaf0f6"/><path d="M17 143h60M17 151h42" stroke="#d9e1eb" stroke-width="3"/>';
+  if (layout.kind === 'checklist') detail = '<rect x="18" y="48" width="10" height="10" rx="2" fill="none" stroke="#78917b"/><path d="M35 53h75" stroke="#d9e1eb" stroke-width="3"/><rect x="18" y="69" width="10" height="10" rx="2" fill="none" stroke="#78917b"/><path d="M35 74h68" stroke="#d9e1eb" stroke-width="3"/><rect x="18" y="90" width="10" height="10" rx="2" fill="none" stroke="#78917b"/><path d="M35 95h77" stroke="#d9e1eb" stroke-width="3"/><rect x="18" y="111" width="10" height="10" rx="2" fill="none" stroke="#78917b"/><path d="M35 116h59" stroke="#d9e1eb" stroke-width="3"/>';
+  if (layout.kind === 'memo' || layout.kind === 'announcement') detail = '<rect x="16" y="47" width="104" height="20" rx="2" fill="#f0f3f7"/><rect x="22" y="54" width="38" height="3" rx="1" fill="#b9c5d3"/><rect x="22" y="60" width="79" height="2" rx="1" fill="#d5dde6"/><rect x="17" y="79" width="98" height="3" rx="1" fill="#e5eaf0"/><rect x="17" y="88" width="88" height="3" rx="1" fill="#e5eaf0"/><rect x="17" y="108" width="102" height="22" rx="2" fill="#f4f6f9"/>';
+  if (layout.kind === 'minutes') detail = '<circle cx="23" cy="55" r="5" fill="#dddaf0"/><path d="M36 53h76M36 59h61" stroke="#d9e1eb" stroke-width="3"/><circle cx="23" cy="79" r="5" fill="#dddaf0"/><path d="M36 77h72M36 83h58" stroke="#d9e1eb" stroke-width="3"/><circle cx="23" cy="103" r="5" fill="#dddaf0"/><path d="M36 101h76M36 107h65" stroke="#d9e1eb" stroke-width="3"/><rect x="17" y="122" width="102" height="17" fill="#f3f1fa"/>';
+  if (layout.kind === 'case' || layout.kind === 'report' || layout.kind === 'audit') detail = '<rect x="17" y="47" width="102" height="21" rx="2" fill="#f1f3f6"/><path d="M23 54h38M23 61h78M17 79h102M17 89h92M17 99h97" stroke="#d8e0e9" stroke-width="3"/><rect x="17" y="111" width="102" height="25" fill="#f8f9fb" stroke="#e1e6ec"/><path d="M23 119h48M23 127h82" stroke="#d8e0e9" stroke-width="3"/>';
+  if (layout.kind === 'agreement' || layout.kind === 'training') detail = '<rect x="17" y="48" width="102" height="4" rx="2" fill="#d9e1eb"/><rect x="17" y="62" width="93" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="71" width="98" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="80" width="84" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="105" width="42" height="22" rx="2" fill="#f3f6fa"/><rect x="76" y="105" width="42" height="22" rx="2" fill="#f3f6fa"/><path d="M19 143h39M78 143h39" stroke="#c7d1dc" stroke-width="2"/>';
+  return `<svg viewBox="0 0 136 178" role="img" aria-label="Layoutvorschau: ${esc(layout.name)}" class="layout-thumbnail"><rect x="3" y="3" width="130" height="172" rx="5" fill="#fff" stroke="#d7dee8"/><rect x="3" y="3" width="130" height="8" rx="4" fill="${layout.accent}"/><rect x="16" y="22" width="30" height="10" rx="2" fill="#e8edf3"/><rect x="91" y="22" width="27" height="7" rx="2" fill="#f1f4f7"/>${detail}<path d="M17 159h102" stroke="${layout.accent}" stroke-opacity=".35" stroke-width="2"/></svg>`;
+}
+
+function quickDocumentCss() {
+  return `.quick-document{--accent:#18365d;background:#fff;color:#1b2737;box-sizing:border-box;width:min(100%,800px);min-height:820px;margin:0 auto;padding:54px 60px;font:14px/1.65 Arial,sans-serif;border-top:9px solid var(--accent);box-shadow:0 6px 24px #17263a1c}.quick-document *{box-sizing:border-box}.quick-document .qd-brand{display:flex;justify-content:space-between;align-items:center;color:#526174;font-size:11px;letter-spacing:1px;text-transform:uppercase;border-bottom:1px solid #dfe5ec;padding-bottom:14px}.quick-document .qd-mark{font-size:20px;font-weight:800;color:var(--accent);letter-spacing:2px}.quick-document h1{font-size:25px;line-height:1.2;color:#1b2737;margin:30px 0 20px}.quick-document .qd-category{color:var(--accent);font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}.quick-document .qd-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:15px;background:#f4f6f9;margin:20px 0}.quick-document .qd-meta span{display:block;color:#758194;font-size:10px;text-transform:uppercase}.quick-document .qd-content{white-space:pre-wrap;min-height:250px;margin-top:24px}.quick-document .qd-signatures{display:flex;gap:40px;margin-top:65px}.quick-document .qd-signatures div{flex:1;border-top:1px solid #9aa7b6;padding-top:8px;color:#667487;font-size:11px}.quick-document footer{margin-top:42px;padding-top:12px;border-top:1px solid #dfe5ec;color:#718096;font-size:10px;display:flex;justify-content:space-between}.quick-document.layout-certificate{border:6px double var(--accent);text-align:center;padding:64px}.quick-document.layout-certificate .qd-meta{display:block;background:transparent}.quick-document.layout-certificate .qd-title{font:30px Georgia,serif}.quick-document.layout-certificate .qd-content{min-height:160px}.quick-document.layout-memo .qd-meta,.quick-document.layout-announcement .qd-meta{border-left:5px solid var(--accent)}.quick-document.layout-case .qd-meta,.quick-document.layout-audit .qd-meta{border:1px solid #dfe5ec;background:#fff}.quick-document.layout-checklist .qd-content{border-left:3px solid var(--accent);padding-left:18px}.quick-document.layout-table .qd-content,.quick-document.layout-finance .qd-content{border:1px solid #dfe5ec;padding:18px}.quick-document.layout-minutes h1{border-bottom:3px solid var(--accent);padding-bottom:12px}@media print{.quick-document{width:auto;min-height:250mm;margin:0;padding:16mm;box-shadow:none}.quick-document.layout-certificate{padding:20mm}.quick-document .qd-content{min-height:120mm}}`;
+}
+
+function quickDocumentMarkup(documentRecord) {
+  const layout = quickLayout(documentRecord.layoutId) || quickLayouts[0];
+  return `<article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1 class="${layout.kind === 'certificate' ? 'qd-title' : ''}">${esc(documentRecord.title)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>${esc(documentRecord.recipient || '—')}</div><div><span>Referenz</span>${esc(documentRecord.reference || '—')}</div><div><span>Datum</span>${esc(documentRecord.date || today())}</div><div><span>Erstellt von</span>${esc(documentRecord.createdBy || db.viewRole)}</div></div><div class="qd-content">${esc(documentRecord.content || '')}</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>${esc(documentRecord.id)}</span><span>Offizielles Sofortdokument · ${esc(layout.name)}</span></footer></article>`;
+}
+
+function renderQuickDocsPage() {
+  const history = [...(db.quickdocs || [])].sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+  $('app').innerHTML = heading('Sofortdokumente', 'Direkt formatierte Dokumente erstellen – unabhängig von der Tier-3-Prüfung')
+    + '<div class="notice">Dieser Schnellweg erstellt ein eigenständiges Dokument mit sofortiger Vorschau. Es wird nicht als Antrag zur Tier-3-Prüfung eingereicht. Für offizielle Einreichungen nutze weiterhin Dokumente, Anträge oder Prozessformulare.</div>'
+    + (selectedQuickLayout ? quickDocumentComposer() : `<div class="panel"><div class="toolbar"><div><h2>Layout auswählen</h2><p class="muted">15 professionelle PDF-Layouts – Vorschau öffnen oder direkt verwenden.</p></div></div><div class="quick-layout-grid">${quickLayouts.map(layout => `<div class="panel quick-layout-card"><button class="layout-image-button" title="Vorschau ${esc(layout.name)}" onclick="previewQuickLayout('${layout.id}')">${quickLayoutSvg(layout.id)}</button><h3>${esc(layout.name)}</h3><p class="muted">${esc(layout.description)}</p><div class="actions"><button onclick="previewQuickLayout('${layout.id}')">Vorschau</button><button class="primary" onclick="selectQuickLayout('${layout.id}')">Layout wählen</button></div></div>`).join('')}</div></div>`)
+    + `<div class="panel"><h2>Zuletzt erstellte Sofortdokumente</h2>${history.length ? `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Layout</th><th>Erstellt</th><th></th></tr></thead><tbody>${history.slice(0, 10).map(item => `<tr><td>${esc(item.title)}</td><td>${esc(quickLayout(item.layoutId)?.name || 'Layout')}</td><td>${esc(item.created ? new Date(item.created).toLocaleString('de-DE') : '—')}</td><td><button onclick="previewQuickDocument('${item.id}')">Vorschau / PDF</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Sofortdokumente erstellt.</p>'}</div>`;
+  const form = $('quickDocumentForm');
+  if (form) form.onsubmit = submitQuickDocument;
+}
+
+function quickDocumentComposer() {
+  const layout = quickLayout(selectedQuickLayout);
+  if (!layout) {
+    selectedQuickLayout = '';
+    return '';
+  }
+  return `<div class="panel"><div class="toolbar"><div><h2>Dokument mit Layout erstellen</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="selectedQuickLayout='';renderQuickDocsPage()">Layout wechseln</button></div><div class="quick-composer-grid"><div class="panel"><h3>Layoutvorschau</h3>${quickLayoutSvg(layout.id)}<button onclick="previewQuickLayout('${layout.id}')">Grosse Vorschau</button></div><form id="quickDocumentForm" class="panel"><div class="formgrid"><label class="wide">Dokumenttitel *<input name="title" required></label><label>Empfänger / Beteiligte<input name="recipient"></label><label>Referenz<input name="reference"></label><label>Datum<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label><label>Erstellt von<input name="createdBy" value="${esc(db.viewRole)}"></label><label class="wide">Inhalt / Sachverhalt *<textarea name="content" required placeholder="Gib den Text ein, der im fertigen Dokument erscheinen soll."></textarea></label></div><div class="actions"><button type="button" onclick="selectedQuickLayout='';renderQuickDocsPage()">Abbrechen</button><button class="primary" type="submit">Dokumentvorschau erstellen</button></div></form></div></div>`;
+}
+
+function selectQuickLayout(id) {
+  if (!quickLayout(id)) return;
+  selectedQuickLayout = id;
+  renderQuickDocsPage();
+}
+
+function previewQuickLayout(id) {
+  const layout = quickLayout(id);
+  if (!layout) return;
+  $('modal').innerHTML = `<style>${quickDocumentCss()}.layout-preview-page{background:#e9edf3;padding:20px}.layout-preview-page .quick-document{transform-origin:top center;max-width:680px}</style><div class="top"><div><h2>Layoutvorschau</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="layout-preview-page"><article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1>Beispiel: ${esc(layout.name)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>Beispielorganisation</div><div><span>Referenz</span>ZFC-2026-001</div><div><span>Datum</span>${esc(today())}</div><div><span>Erstellt von</span>Tier 3</div></div><div class="qd-content">Hier erscheint der Dokumentinhalt im gewählten professionellen Layout. Abschnitte, Text und Freigabe werden beim Erstellen automatisch eingesetzt.</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>Vorschau</span><span>${esc(layout.name)}</span></footer></article></div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="chooseQuickLayoutFromPreview('${layout.id}')">Dieses Layout verwenden</button></div>`;
+  $('modal').showModal();
+}
+
+function chooseQuickLayoutFromPreview(id) {
+  $('modal').close();
+  selectQuickLayout(id);
+}
+
+function submitQuickDocument(event) {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.currentTarget));
+  const layout = quickLayout(selectedQuickLayout);
+  if (!layout) {
+    toast('Bitte zuerst ein Layout auswählen.');
+    return;
+  }
+  if (!Number.isInteger(db.quickdocSeq)) db.quickdocSeq = 0;
+  if (!Array.isArray(db.quickdocs)) db.quickdocs = [];
+  const item = {
+    ...data,
+    layoutId: layout.id,
+    createdBy: data.createdBy || db.viewRole,
+    created: now(),
+    id: `QCK-${new Date().getFullYear()}-${String(++db.quickdocSeq).padStart(5, '0')}`
+  };
+  db.quickdocs.push(item);
+  save('Sofortdokument erstellt: ' + item.id);
+  selectedQuickLayout = '';
+  renderQuickDocsPage();
+  previewQuickDocument(item.id);
+}
+
+function previewQuickDocument(id) {
+  const item = db.quickdocs.find(documentRecord => documentRecord.id === id);
+  if (!item) {
+    toast('Sofortdokument nicht gefunden.');
+    return;
+  }
+  $('modal').innerHTML = `<style>${quickDocumentCss()}.quick-preview-wrap{background:#e9edf3;padding:20px}.quick-preview-wrap .quick-document{max-width:760px}</style><div class="top"><div><h2>PDF-Vorschau</h2><p class="muted">${esc(item.title)} · ${esc(item.id)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="quick-preview-wrap">${quickDocumentMarkup(item)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="printQuickDocument('${item.id}')">Als PDF speichern / Drucken</button></div>`;
+  $('modal').showModal();
+}
+
+function printQuickDocument(id) {
+  const item = db.quickdocs.find(documentRecord => documentRecord.id === id);
+  if (!item) {
+    toast('Sofortdokument nicht gefunden.');
+    return;
+  }
+  $('printsheet').innerHTML = `<style>${quickDocumentCss()}</style>${quickDocumentMarkup(item)}`;
+  window.print();
+}
+
+function tier2Portal() {
+  const guidelines = publicResources('guidelines');
+  const documents = publicResources('documents');
+  const processes = publicResources('processes');
+  if (tier2Page === 'knowledgebase') return processKnowledgebasePage();
+  if (tier2Page === 'guidelines') {
+    return heading('Richtlinienbibliothek', 'Aktuelle, von Tier 3 freigegebene Richtlinien')
+      + tier2Notice()
+      + `<div class="panel"><h2>Richtlinien und Vorgaben <span class="tag">${guidelines.length}</span></h2><p class="muted">Diese Liste aktualisiert sich mit den Richtlinien, die Tier 3 als „Öffentlich“ kennzeichnet und freigibt.</p>${publicResourceTable(guidelines)}</div>`;
+  }
+  if (tier2Page === 'documents') {
+    return heading('Dokumentenbibliothek', 'Live-Liste der durch Tier 3 veröffentlichten Dokumente')
+      + tier2Notice()
+      + `<div class="panel"><h2>Freigegebene Dokumente <span class="tag">${documents.length}</span></h2><p class="muted">Neueste Aktualisierungen stehen zuerst. Suche, öffne oder lade eine freigegebene Version herunter.</p>${tier2DocumentList()}</div>`;
+  }
+  if (tier2Page === 'processes') {
+    return heading('Prozesse ausführen', 'Einen freigegebenen Prozess starten und einreichen')
+      + tier2Notice()
+      + `<div class="grid">${processes.map(process => `<div class="panel"><h2>${esc(process.title)}</h2><p class="muted">${esc(process.notes || process.requirements || '')}</p><p>${process.processFormSteps?.length || 0} Formularschritt(e)</p>${process.processFormSteps?.length ? `<button class="primary" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : '<span class="muted">Kein individuelles Formular hinterlegt.</span>'}<p><button onclick="openProcessKnowledgebase('${process.id}')">Prozess nachlesen</button></p></div>`).join('') || '<div class="panel">Derzeit sind keine Prozesse freigegeben.</div>'}</div>`
+      + `<div class="panel"><h2>Allgemeine Einreichung</h2><p class="muted">Für Vorgänge ohne eigenes mehrstufiges Prozessformular.</p><div class="toolbar"><select id="portalProcess" style="max-width:520px"><option value="">— Öffentlichen Prozess auswählen —</option>${processes.map(record => `<option value="${esc(record.id)}">${esc(record.title)} (${esc(record.id)})</option>`).join('')}</select><div><button onclick="startPortalProcess('applications')">Antrag starten</button> <button onclick="startPortalProcess('cases')">Meldung / Verfahren starten</button></div></div></div>`;
+  }
+  if (tier2Page === 'forms') {
+    return heading('Formulare & Einreichungen', 'Schnellzugriff für Dokumente, Anträge und Meldungen')
+      + tier2Notice()
+      + `<div class="panel"><h2>Prozessformulare</h2><p>Formulare, die Tier 3 einem Prozess zugeordnet hat, findest du unter „Prozesse ausführen“. Mehrstufige Formulare lassen sich dort Schritt für Schritt ausfüllen.</p><button class="primary" onclick="go('portal-processes')">Zu den Prozessformularen</button></div>`
+      + `<div class="grid"><div class="panel"><h2>Sofortdokument</h2><p>Erstelle ein formatiertes Dokument und öffne sofort die PDF-Vorschau – unabhängig von einer Prüfung.</p><button class="primary" onclick="go('portal-quickdocs')">Sofortdokument erstellen</button></div><div class="panel"><h2>Antrag stellen</h2><p>Ein allgemeiner Antrag wird an Tier 3 zur weiteren Bearbeitung übermittelt.</p><button class="primary" onclick="edit(null,'applications')">Antragsformular öffnen</button></div><div class="panel"><h2>Meldung einreichen</h2><p>Erstelle eine Meldung oder ein Verfahren für Tier 3.</p><button class="primary" onclick="edit(null,'cases')">Meldeformular öffnen</button></div><div class="panel"><h2>Dokument zur Prüfung</h2><p>Reiche ein Dokument zur offiziellen Prüfung durch Tier 3 ein.</p><button class="primary" onclick="edit(null,'documents')">Dokument einsenden</button></div></div>`;
+  }
+  return heading('Tier 2 Portal', 'Dein Zugang zu Richtlinien, Dokumenten und Prozessen')
+    + tier2Notice()
+    + `<div class="grid"><button class="panel" onclick="go('portal-guidelines')"><h2>Richtlinien</h2><span class="metric">${guidelines.length}</span><span class="muted">freigegeben</span></button><button class="panel" onclick="go('portal-documents')"><h2>Dokumente</h2><span class="metric">${documents.length}</span><span class="muted">freigegeben</span></button><button class="panel" onclick="go('portal-processes')"><h2>Prozesse</h2><span class="metric">${processes.length}</span><span class="muted">verfügbar</span></button></div>`
+    + `<div class="panel"><div class="toolbar"><div><h2>Zuletzt veröffentlichte Dokumente</h2><p class="muted">Die aktuellste Tier-3-Freigabe erscheint zuerst.</p></div><button onclick="go('portal-documents')">Alle Dokumente ansehen</button></div>${tier2DocumentTable(documents.slice(0, 5))}</div>`
+    + `<div class="panel"><h2>Schnellzugriff</h2><button onclick="go('portal-processes')">Prozess starten</button> <button onclick="go('portal-forms')">Formular öffnen</button></div>`;
+}
+
+function enhancedRender() {
+  ensureRolePicker();
+  if (tier2()) {
+    current = 'portal';
+    $('side').classList.remove('open');
+    if (tier2Page === 'quickdocs') {
+      renderQuickDocsPage();
+      return;
+    }
+    if (tier2Page === 'knowledgebase') {
+      $('app').innerHTML = processKnowledgebasePage();
+      return;
+    }
+    $('app').innerHTML = tier2Portal();
+    return;
+  }
+  if (current === 'process-workspace') {
+    $('app').innerHTML = processWorkspacePage();
+    return;
+  }
+  if (current === 'process-knowledgebase') {
+    $('app').innerHTML = processKnowledgebasePage();
+    return;
+  }
+  if (current === 'championship') {
+    renderChampionship();
+    return;
+  }
+  if (current === 'quickdocs') {
+    renderQuickDocsPage();
+    return;
+  }
+  originalRender();
+  if (current === 'processes') {
+    $('app').insertAdjacentHTML('beforeend', processFormManagementPanel());
+    const createButton = $('app').querySelector('.top .primary');
+    if (createButton) {
+      createButton.textContent = '+ Prozess erstellen';
+      createButton.onclick = createProcessWithForm;
+    }
+  }
+  if (current === 'applications') $('app').insertAdjacentHTML('beforeend', processSubmissionReviewPanel());
+  if (current === 'documents') {
+    const actions = $('app').querySelector('.top');
+    actions?.insertAdjacentHTML('beforeend', '<button onclick="openQuickDocs()">Sofortdokument erstellen</button>');
+  }
+  if (current === 'race') $('app').insertAdjacentHTML('beforeend', raceResultsPanel());
+}
+
+function enhancedModuleSelect(name, title, value) {
+  const modules = Object.keys(cfg).filter(module => module !== 'teams');
+  return `<label>${title}<select name="${name}"><option value="">—</option>${modules.map(module =>
+    `<option value="${module}" ${module === value ? 'selected' : ''}>${esc(label(module))}</option>`
+  ).join('')}</select></label>`;
+}
+
+function openQuickDocs() {
+  go('quickdocs');
+}
+
+window.render = enhancedRender;
+window.go = enhancedGo;
+window.nav = enhancedNav;
+window.edit = enhancedEdit;
+window.dashboard = enhancedDashboard;
+window.moduleSelect = enhancedModuleSelect;
+window.printChampionship = printChampionship;
+window.openChampionshipRace = openChampionshipRace;
+window.addChampionshipEntry = addChampionshipEntry;
+window.downloadResource = downloadResource;
+window.startPortalProcess = startPortalProcess;
+window.renderChampionship = renderChampionship;
+window.tier2DocumentTable = tier2DocumentTable;
+window.saveProcessAndBuildForm = saveProcessAndBuildForm;
+window.createProcessWithForm = createProcessWithForm;
+window.openProcessFormBuilder = openProcessFormBuilder;
+window.loadProcessFormTemplate = loadProcessFormTemplate;
+window.addProcessFormStep = addProcessFormStep;
+window.removeProcessFormStep = removeProcessFormStep;
+window.addProcessFormField = addProcessFormField;
+window.removeProcessFormField = removeProcessFormField;
+window.toggleProcessFieldOptions = toggleProcessFieldOptions;
+window.startProcessForm = startProcessForm;
+window.openProcessKnowledgebase = openProcessKnowledgebase;
+window.filterProcessKnowledgebase = filterProcessKnowledgebase;
+window.previousProcessFormStep = previousProcessFormStep;
+window.openProcessSubmissionEditor = openProcessSubmissionEditor;
+window.previewProcessSubmission = previewProcessSubmission;
+window.printProcessSubmissionDocument = printProcessSubmissionDocument;
+window.openProcessSignatureDialog = openProcessSignatureDialog;
+window.renderQuickDocsPage = renderQuickDocsPage;
+window.previewQuickLayout = previewQuickLayout;
+window.selectQuickLayout = selectQuickLayout;
+window.chooseQuickLayoutFromPreview = chooseQuickLayoutFromPreview;
+window.previewQuickDocument = previewQuickDocument;
+window.printQuickDocument = printQuickDocument;
+window.openQuickDocs = openQuickDocs;
+const enhancementStyles = document.createElement('style');
+enhancementStyles.textContent = '#rolePicker{width:auto;min-width:110px}.submission{max-width:100%}.quick-layout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.quick-layout-card{margin:0}.quick-layout-card h3{margin-top:10px}.quick-layout-card p{min-height:44px}.layout-image-button{display:block;width:100%;padding:10px;background:#eef2f6;border:0}.layout-thumbnail{display:block;width:min(100%,160px);height:auto;margin:auto}.quick-layout-card .actions{justify-content:space-between}.quick-composer-grid{display:grid;grid-template-columns:minmax(180px,.7fr) minmax(0,2fr);gap:16px}.process-form-field{padding:14px}.quick-preview-wrap{max-height:65vh;overflow:auto}.process-workspace-list,.process-knowledgebase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.process-workspace-card{margin:0}.process-workspace-card .actions{justify-content:flex-start}.process-knowledgebase-card{display:flex;flex-direction:column;gap:8px;text-align:left;width:100%;margin:0}.process-kb-content{max-height:68vh;overflow:auto}.process-kb-section{border-bottom:1px solid var(--line);padding:14px 0}.process-kb-section h3{margin-bottom:8px}.process-kb-section li{margin:5px 0}.quick-document.layout-letter .qd-brand{border-bottom:3px solid var(--accent)}.quick-document.layout-application .qd-meta{border-top:3px solid var(--accent)}.quick-document.layout-decision h1{padding-left:14px;border-left:5px solid var(--accent)}.quick-document.layout-report .qd-content{border-left:3px solid var(--accent);padding-left:16px}.quick-document.layout-agreement .qd-signatures{margin-top:100px}.quick-document.layout-training .qd-meta{border-bottom:2px solid var(--accent)}.quick-document.layout-finance .qd-meta{background:#f1f7f4}.quick-document.layout-announcement h1{background:#f1f5fa;padding:16px}.quick-document.layout-audit .qd-category{border-bottom:1px solid var(--accent);padding-bottom:8px}.quick-document.layout-case .qd-category{font-weight:800}.quick-document.layout-table .qd-category{border-bottom:2px solid var(--accent);padding-bottom:8px}.quick-document.layout-checklist .qd-signatures{margin-top:100px}@media(max-width:800px){.quick-composer-grid{grid-template-columns:1fr}}';
+document.head.appendChild(enhancementStyles);
+enhancedNav();
+enhancedRender();
