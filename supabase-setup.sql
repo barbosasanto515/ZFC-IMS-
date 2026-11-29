@@ -64,7 +64,7 @@ begin
     if new.assigned_to is distinct from old.assigned_to then
       raise exception 'Nur Tier-3-Manager dürfen Vorgänge zuweisen oder weitergeben.';
     end if;
-    if old.assigned_to = auth.uid() and public.current_app_role() = 'tier3' then
+    if old.assigned_to = auth.uid() and public.current_app_role() in ('tier2', 'tier3') then
       if new.payload ->> 'confidentiality' is distinct from old.payload ->> 'confidentiality'
         or new.payload ->> 'module' is distinct from old.payload ->> 'module'
         or coalesce(new.payload ->> 'status', '') not in ('In Bearbeitung', 'In Prüfung', 'Zurückgegeben', 'Abgeschlossen') then
@@ -189,7 +189,7 @@ create policy "records_update_by_tier"
   using (
     public.is_tier3_manager()
     or (created_by = auth.uid() and public.current_app_role() in ('tier2', 'tier3'))
-    or (assigned_to = auth.uid() and public.current_app_role() = 'tier3')
+    or (assigned_to = auth.uid() and public.current_app_role() in ('tier2', 'tier3'))
   )
   with check (
     public.is_tier3_manager()
@@ -208,7 +208,7 @@ create policy "records_update_by_tier"
     )
     or (
       assigned_to = auth.uid()
-      and public.current_app_role() = 'tier3'
+      and public.current_app_role() in ('tier2', 'tier3')
       and payload ->> 'module' in ('applications', 'cases', 'documents', 'processes')
     )
   );
@@ -263,7 +263,7 @@ create policy "review_pdfs_upload_own_or_managed"
       )
       or (
         split_part(storage.objects.name, '/', 2) = auth.uid()::text
-        and public.current_app_role() = 'tier3'
+        and public.current_app_role() in ('tier2', 'tier3')
         and exists (
           select 1 from public.app_records r
           where r.id = split_part(storage.objects.name, '/', 1)

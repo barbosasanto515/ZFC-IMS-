@@ -246,7 +246,7 @@
         const isNewSubmission = ['applications', 'cases', 'documents'].includes(record.module)
           && record.status === 'In Prüfung'
           && record.confidentiality !== 'Öffentlich';
-        return ownedRecordIds.has(record.id) || isNewSubmission;
+        return ownedRecordIds.has(record.id) || record.assignedTo === session.user.id || isNewSubmission;
       });
       if (changed.length) {
         const { error } = await supabase.from('app_records').upsert(
@@ -383,16 +383,16 @@
 
   async function managerAssignmentPage() {
     if (!isManager()) return heading('Kein Zugriff', 'Zuweisungen sind Tier-3-Managern vorbehalten.');
-    const { data: workers, error } = await supabase.from('profiles').select('id,email,display_name').eq('role', 'tier3').order('display_name');
+    const { data: workers, error } = await supabase.from('profiles').select('id,email,display_name,role').in('role', ['tier2', 'tier3']).order('display_name');
     if (error) return heading('Zuweisungen', 'Mitarbeiter konnten nicht geladen werden.') + `<div class="notice">${esc(error.message)}</div>`;
     const items = db.records.filter(record => ['applications', 'cases', 'documents'].includes(record.module) && record.status !== 'Archiviert');
     $('app').innerHTML = heading('Vorgänge zuweisen', 'Arbeitsaufträge an Tier-3-Mitarbeitende geben und Ergebnisse zurückholen.')
-      + '<div class="notice">Nur Tier-3-Manager können zuweisen. Zugewiesene Mitarbeitende sehen den Vorgang samt PDF-Anhängen in „Meine Vorgänge“. Nach der Bearbeitung können sie ihn zur Prüfung zurückgeben; du kannst ihn anschließend zur Abschlussbearbeitung zurückgeben.</div>'
-      + `<div class="panel"><div class="toolbar"><div><h2>Vorgänge und Dokumente</h2><p class="muted">${items.length} aktive Datensätze · ${workers.length} Tier-3-Mitarbeitende</p></div></div><div class="tablewrap"><table><thead><tr><th>Vorgang</th><th>Status</th><th>Zuständig</th><th>Anhänge</th><th>Zuweisen / steuern</th></tr></thead><tbody>${items.map(record => `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.module)} · ${esc(record.id)}</span></td><td>${esc(record.status)}</td><td>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</td><td>${attachmentsMarkup(record)}</td><td><div class="assignment-actions"><select id="assign-${esc(record.id)}" aria-label="Mitarbeiter für ${esc(record.title)}"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${worker.id}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)}</option>`).join('')}</select><button class="primary" onclick="assignWorkRecord('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button onclick="returnForCompletion('${record.id}')">Zur Abschlussbearbeitung zurückgeben</button><button class="danger" onclick="releaseWorkRecord('${record.id}')">Zuweisung lösen</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Keine aktiven Vorgänge vorhanden.</td></tr>'}</tbody></table></div></div>`;
+      + '<div class="notice">Nur Tier-3-Manager können zuweisen. Empfänger können Tier-2- oder Tier-3-Mitarbeitende sein; der Vorgang erscheint danach in deren „Meine Vorgänge“.</div>'
+      + `<div class="panel"><div class="toolbar"><div><h2>Vorgänge und Dokumente</h2><p class="muted">${items.length} aktive Datensätze · ${workers.length} Tier-2-/Tier-3-Mitarbeitende</p></div></div><div class="tablewrap"><table><thead><tr><th>Vorgang</th><th>Status</th><th>Zuständig</th><th>Anhänge</th><th>Zuweisen / steuern</th></tr></thead><tbody>${items.map(record => `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.module)} · ${esc(record.id)}</span></td><td>${esc(record.status)}</td><td>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</td><td>${attachmentsMarkup(record)}</td><td><div class="assignment-actions"><select id="assign-${esc(record.id)}" aria-label="Mitarbeiter für ${esc(record.title)}"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${worker.id}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)} · ${worker.role === 'tier2' ? 'Tier 2' : 'Tier 3'}</option>`).join('')}</select><button class="primary" onclick="assignWorkRecord('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button onclick="returnForCompletion('${record.id}')">Zur Abschlussbearbeitung zurückgeben</button><button class="danger" onclick="releaseWorkRecord('${record.id}')">Zuweisung lösen</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Keine aktiven Vorgänge vorhanden.</td></tr>'}</tbody></table></div></div>`;
   }
 
   async function assignedWorkPage() {
-    if (!session || profile?.role !== 'tier3') return heading('Meine Vorgänge', 'Diese Arbeitsliste ist Tier-3-Mitarbeitenden vorbehalten.');
+    if (!session || !['tier2', 'tier3'].includes(profile?.role)) return heading('Meine Vorgänge', 'Diese Arbeitsliste ist Tier-2- und Tier-3-Mitarbeitenden vorbehalten.');
     const items = db.records.filter(record => record.assignedTo === session.user.id && ['In Bearbeitung', 'Zurückgegeben'].includes(record.status));
     $('app').innerHTML = heading('Meine Vorgänge', 'Zugewiesene Dokumente und Arbeitsaufträge')
       + '<div class="notice">Hier findest du dir zugewiesene Dokumente und Vorgänge. Nach deiner Bearbeitung kannst du sie an den Tier-3-Manager zurückgeben. Eine zur Abschlussbearbeitung freigegebene Entscheidung kannst du selbst abschließen.</div>'
@@ -424,8 +424,8 @@
   async function assignWorkRecord(recordId) {
     const workerId = document.getElementById(`assign-${recordId}`)?.value;
     if (!workerId) return toast('Bitte zuerst einen Tier-3-Mitarbeiter auswählen.');
-    const { data: worker, error } = await supabase.from('profiles').select('id,email,display_name').eq('id', workerId).eq('role', 'tier3').single();
-    if (error || !worker) return toast('Der ausgewählte Tier-3-Mitarbeiter ist nicht verfügbar.');
+    const { data: worker, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', workerId).in('role', ['tier2', 'tier3']).single();
+    if (error || !worker) return toast('Der ausgewählte Mitarbeiter ist nicht verfügbar.');
     await updateAssignment(recordId, {
       assignedTo: worker.id,
       assigneeName: worker.display_name || worker.email,
@@ -445,7 +445,7 @@
   }
 
   async function updateAssignedRecord(recordId, status) {
-    if (!session || profile?.role !== 'tier3') return;
+    if (!session || !['tier2', 'tier3'].includes(profile?.role)) return;
     const record = db.records.find(item => item.id === recordId && item.assignedTo === session.user.id);
     if (!record) return toast('Der Vorgang ist dir nicht zugewiesen.');
     record.status = status;
@@ -455,6 +455,53 @@
     lastSynced.set(record.id, serialized(record));
     originalSave(`Status geändert: ${record.id} · ${status}`);
     await assignedWorkPage();
+  }
+
+  async function appendAssignmentControl(record) {
+    if (!isManager() || !record || !['applications', 'cases', 'documents'].includes(record.module)) return;
+    const form = document.getElementById('recordForm');
+    if (!form) return;
+    const { data: workers, error } = await supabase.from('profiles').select('id,email,display_name,role').in('role', ['tier2', 'tier3']).order('display_name');
+    const zone = document.createElement('section');
+    zone.className = 'manager-return-zone panel';
+    zone.innerHTML = `<div><h3>Zur weiteren Bearbeitung senden</h3><p class="muted">${record.assigneeName ? `Aktuell zugewiesen an ${esc(record.assigneeName)}.` : 'Wähle einen Mitarbeitenden aus Tier 2 oder Tier 3.'}</p></div>${error ? `<p class="notice">Mitarbeitende konnten nicht geladen werden: ${esc(error.message)}</p>` : `<div class="assignment-actions"><select id="caseReturnWorker" aria-label="Mitarbeiter auswählen"><option value="">Mitarbeiter auswählen</option>${(workers || []).map(worker => `<option value="${worker.id}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)} · ${worker.role === 'tier2' ? 'Tier 2' : 'Tier 3'}</option>`).join('')}</select><button type="button" class="primary" onclick="sendCaseToWorker('${record.id}')">Zur Bearbeitung senden</button></div>`}`;
+    form.appendChild(zone);
+  }
+
+  async function sendCaseToWorker(recordId) {
+    if (!isManager()) return toast('Nur Tier-3-Manager können Vorgänge zurücksenden.');
+    const workerId = document.getElementById('caseReturnWorker')?.value;
+    if (!workerId) return toast('Bitte einen Tier-2- oder Tier-3-Mitarbeiter auswählen.');
+    const { data: worker, error: workerError } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', workerId).in('role', ['tier2', 'tier3']).single();
+    if (workerError || !worker) return toast('Der ausgewählte Mitarbeiter ist nicht verfügbar.');
+    const record = db.records.find(item => item.id === recordId);
+    const form = document.getElementById('recordForm');
+    if (!record || !form || !form.reportValidity()) return;
+    const formValues = Object.fromEntries(new FormData(form));
+    delete formValues.pdfAttachment;
+    Object.assign(record, formValues);
+    if ($('docEditor')) record.content = $('docEditor').innerText;
+    record.assignedTo = worker.id;
+    record.assigneeName = worker.display_name || worker.email;
+    record.owner = record.assigneeName;
+    record.status = 'In Bearbeitung';
+    record.updated = new Date().toISOString();
+    const { error } = await supabase.from('app_records').update({ payload: record, assigned_to: worker.id }).eq('id', record.id);
+    if (error) return toast(`Vorgang konnte nicht gesendet werden: ${error.message}`);
+    const attachmentInput = form.querySelector('[name="pdfAttachment"]');
+    const file = attachmentInput?.files?.[0];
+    lastSynced.set(record.id, serialized(record));
+    originalSave(`Zur Bearbeitung an ${record.assigneeName} (${worker.role}): ${record.id}`);
+    $('modal').close();
+    window.render();
+    if (file) {
+      try {
+        await uploadSubmissionPdf(record.id, file);
+      } catch (uploadError) {
+        return toast(`Vorgang gesendet; PDF-Upload fehlgeschlagen: ${uploadError.message}`);
+      }
+    }
+    toast(`Vorgang an ${record.assigneeName} gesendet.`);
   }
 
   async function renderUsers() {
@@ -554,6 +601,7 @@
       return;
     }
     originalEdit(id, module);
+    if (record && isManager()) appendAssignmentControl(record);
   };
 
   window.isRemoteRecordOwner = id => ownedRecordIds.has(id);
@@ -563,6 +611,7 @@
   window.openSubmissionPdf = openSubmissionPdf;
   window.printRecord = printProfessionalRecord;
   window.assignWorkRecord = assignWorkRecord;
+  window.sendCaseToWorker = sendCaseToWorker;
   window.returnForCompletion = returnForCompletion;
   window.releaseWorkRecord = releaseWorkRecord;
   window.returnAssignedRecord = recordId => updateAssignedRecord(recordId, 'In Prüfung');
@@ -643,6 +692,7 @@
   document.head.appendChild(styles);
   const neonStyles = document.createElement('style');
   neonStyles.textContent = `:root{--neon-cyan:#50f2e8;--neon-blue:#54a9ff;--neon-pink:#ff54c8}.panel{border-color:color-mix(in srgb,var(--line) 78%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.035)}.panel:hover{border-color:color-mix(in srgb,var(--line) 42%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 28%,transparent),0 0 18px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.06)}header{box-shadow:0 1px 0 color-mix(in srgb,var(--neon-cyan) 28%,var(--line)),0 5px 22px rgba(14,32,55,.045)}.brand{text-shadow:0 0 14px color-mix(in srgb,var(--neon-cyan) 50%,transparent)}nav button.active{box-shadow:inset 3px 0 var(--neon-cyan),0 0 16px color-mix(in srgb,var(--neon-cyan) 12%,transparent)}button.primary{box-shadow:0 0 14px color-mix(in srgb,var(--accent) 23%,transparent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--neon-cyan);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--neon-cyan) 24%,transparent)}#rolePicker{border-color:color-mix(in srgb,var(--neon-cyan) 46%,var(--line));box-shadow:0 0 12px color-mix(in srgb,var(--neon-cyan) 17%,transparent)}.auth-panel{border-color:color-mix(in srgb,var(--neon-cyan) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 20%,transparent),0 0 32px color-mix(in srgb,var(--neon-blue) 15%,transparent),0 18px 50px rgba(14,32,55,.12)}.submission-intro{display:grid;gap:3px;padding:14px 16px;border-color:rgba(80,242,232,.45);box-shadow:inset 3px 0 var(--neon-cyan),0 0 18px rgba(80,242,232,.08)}.submission-intro span{color:var(--muted)}.assignment-actions{display:grid;grid-template-columns:minmax(150px,1fr) auto;gap:6px;min-width:220px}.assignment-actions button{white-space:nowrap}.attachment-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.zfc-motion{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,rgba(18,39,62,.97),rgba(7,15,27,.99) 72%);color:#effcff;opacity:1;transition:opacity .22s ease}.zfc-motion::before{content:'';position:absolute;inset:0;background:linear-gradient(rgba(80,242,232,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(80,242,232,.035) 1px,transparent 1px);background-size:38px 38px;mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);pointer-events:none}.zfc-motion::after{content:'';position:absolute;inset:18px;border:1px solid rgba(80,242,232,.22);box-shadow:inset 0 0 28px rgba(80,242,232,.04),0 0 24px rgba(80,242,232,.08);pointer-events:none}.zfc-motion.is-leaving{opacity:0}.motion-core{position:relative;z-index:1;display:grid;justify-items:center;gap:24px;animation:motion-arrive .55s cubic-bezier(.2,.8,.2,1) both}.motion-mark{position:relative;width:142px;aspect-ratio:1;display:grid;place-items:center}.motion-ring{position:absolute;inset:8px;border:1px solid transparent;border-radius:50%;background:conic-gradient(from 25deg,transparent 0 18%,var(--neon-cyan) 24%,transparent 34% 55%,var(--neon-blue) 62%,transparent 71% 100%) border-box;mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);mask-composite:exclude;filter:drop-shadow(0 0 7px rgba(80,242,232,.7));animation:ring-turn 2.8s linear infinite}.motion-ring-b{inset:19px;border-width:2px;background:conic-gradient(from 200deg,transparent 0 34%,var(--neon-pink) 43%,transparent 52% 81%,var(--neon-cyan) 91%,transparent 100%);animation-duration:3.6s;animation-direction:reverse;opacity:.82}.motion-ring-c{inset:31px;border-style:dashed;border-color:rgba(80,242,232,.34);animation:ring-turn 12s linear infinite;opacity:.72}.motion-wordmark{display:flex;align-items:baseline;gap:5px;text-shadow:0 0 17px rgba(80,242,232,.72)}.motion-wordmark strong{font-size:30px;letter-spacing:2px}.motion-wordmark small{font-size:10px;color:var(--neon-cyan);font-weight:800}.motion-copy{display:grid;gap:7px;text-align:center}.motion-copy strong{font-size:17px;letter-spacing:1px}.motion-copy span{color:rgba(217,243,250,.66);font-size:9px;letter-spacing:1.5px}.motion-progress{width:170px;height:2px;overflow:hidden;background:rgba(80,242,232,.16)}.motion-progress span{display:block;width:42%;height:100%;background:linear-gradient(90deg,var(--neon-blue),var(--neon-cyan),var(--neon-pink));box-shadow:0 0 12px var(--neon-cyan);animation:progress-sweep 1.1s ease-in-out infinite alternate}@keyframes ring-turn{to{transform:rotate(360deg)}}@keyframes progress-sweep{from{transform:translateX(-20%)}to{transform:translateX(160%)}}@keyframes motion-arrive{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}@media(prefers-reduced-motion:reduce){.motion-ring,.motion-progress span,.motion-core{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}@media(max-width:600px){.motion-mark{width:120px}.motion-copy span{max-width:250px;line-height:1.5}.zfc-motion::after{inset:10px}.assignment-actions{grid-template-columns:1fr}.assignment-actions button{white-space:normal}}`;
+  neonStyles.textContent += '.manager-return-zone{display:grid;gap:12px;margin:18px 0 0;padding:16px 18px;border-left:4px solid var(--neon-cyan);background:color-mix(in srgb,var(--panel) 96%,var(--neon-cyan));box-shadow:inset 0 0 20px color-mix(in srgb,var(--neon-cyan) 6%,transparent),0 0 16px color-mix(in srgb,var(--neon-cyan) 9%,transparent)}.manager-return-zone h3{margin:0}.manager-return-zone .assignment-actions{max-width:700px}.manager-return-zone select{max-width:440px}';
   document.head.appendChild(neonStyles);
   document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
   $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';

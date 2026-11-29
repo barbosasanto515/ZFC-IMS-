@@ -84,7 +84,8 @@ function enhancedNav() {
       ['portal-processes', 'Prozesse ausführen'],
       ['portal-process-knowledgebase', 'Prozess Knowledgebase'],
       ['portal-forms', 'Formulare & Einreichungen'],
-      ['portal-quickdocs', 'Sofortdokumente']
+      ['portal-quickdocs', 'Sofortdokumente'],
+      ['portal-assigned-work', 'Meine Vorgänge']
     ];
     $('nav').innerHTML = `<details open><summary>Tier 2 Bereich</summary>${pages.map(([id, name]) =>
       `<button class="${tier2Page === (id === 'portal-process-knowledgebase' ? 'knowledgebase' : id.replace('portal-', '')) || (id === 'portal' && tier2Page === 'overview') ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
@@ -123,8 +124,16 @@ function enhancedGo(id) {
       'portal-processes': 'processes',
       'portal-process-knowledgebase': 'knowledgebase',
       'portal-forms': 'forms',
-      'portal-quickdocs': 'quickdocs'
+      'portal-quickdocs': 'quickdocs',
+      'portal-assigned-work': 'assigned-work'
     };
+    if (id === 'portal-assigned-work') {
+      current = 'assigned-work';
+      tier2Page = 'assigned-work';
+      enhancedNav();
+      window.render();
+      return;
+    }
     tier2Page = pages[id] || 'overview';
     enhancedNav();
     enhancedRender();
@@ -768,8 +777,8 @@ function enhancedEdit(id, module) {
     return;
   }
   if (existingRecord?.module === 'applications' && existingRecord.type === 'Formulareingabe') {
-    if (tier2()) {
-      toast('Prozess-Einreichungen können nur im Tier-3-Bereich bearbeitet werden.');
+    if (tier2() && !window.isRemoteAssignedRecord?.(id)) {
+      toast('Prozess-Einreichungen können nur vom Ersteller, einem zuständigen Mitarbeiter oder einem Tier-3-Manager bearbeitet werden.');
       return;
     }
     openProcessSubmissionEditor(id);
