@@ -1,0 +1,404 @@
+'use strict';
+
+(() => {
+  const SUPABASE_URL = 'https://czcbqauuvrilxcshqdtl.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_b7dZ3KdFIYHasJz1aJgxfw_DwH5veZ6';
+  const originalRender = window.render;
+  const originalGo = window.go;
+  const originalEdit = window.edit;
+  const originalSave = window.save;
+  const originalPrint = window.print.bind(window);
+  let supabase;
+  let session;
+  let profile;
+  let recordChannel;
+  let syncTimer;
+  let pushing = false;
+  let pushAgain = false;
+  let lastSynced = new Map();
+  let ownedRecordIds = new Set();
+  let clientSequenceBase;
+
+  function ensureClientSequence() {
+    if (!clientSequenceBase) {
+      let shard = Number(localStorage.getItem('zfc-id-shard'));
+      if (!Number.isInteger(shard) || shard < 10_000_000 || shard > 99_999_999) {
+        const random = new Uint32Array(1);
+        crypto.getRandomValues(random);
+        shard = 10_000_000 + (random[0] % 90_000_000);
+        localStorage.setItem('zfc-id-shard', String(shard));
+      }
+      clientSequenceBase = shard * 10_000_000;
+    }
+    const recordSequence = Number.isSafeInteger(db.seq) && db.seq >= 0 ? db.seq : 0;
+    const quickdocSequence = Number.isSafeInteger(db.quickdocSeq) && db.quickdocSeq >= 0 ? db.quickdocSeq : 0;
+    if (recordSequence < clientSequenceBase || recordSequence >= clientSequenceBase + 10_000_000) {
+      db.seq = clientSequenceBase + (recordSequence % 10_000_000);
+    }
+    if (quickdocSequence < clientSequenceBase || quickdocSequence >= clientSequenceBase + 10_000_000) {
+      db.quickdocSeq = clientSequenceBase + (quickdocSequence % 10_000_000);
+    }
+  }
+
+  function isManager() {
+    return profile?.role === 'tier3_manager';
+  }
+
+  function setStatus(message, connected = false) {
+    let status = document.getElementById('supabaseStatus');
+    if (!status) {
+      status = document.createElement('span');
+      status.id = 'supabaseStatus';
+      document.querySelector('header').appendChild(status);
+    }
+    status.textContent = message;
+    status.dataset.connected = String(connected);
+  }
+
+  function renderLogin(error = '') {
+    setStatus('Nicht angemeldet');
+    document.getElementById('rolePicker')?.remove();
+    document.getElementById('supabaseLogout')?.remove();
+    $('app').innerHTML = `<section class="auth-shell"><form id="supabaseLogin" class="panel auth-panel"><p class="auth-kicker">ZFC · IMS</p><h1>Anmelden</h1><p class="muted">Mitarbeiterkonten werden in Supabase angelegt. Melde dich mit deinem zugewiesenen Konto an.</p>${error ? `<p class="notice auth-error">${esc(error)}</p>` : ''}<label>E-Mail-Adresse<input name="email" type="email" autocomplete="username" required></label><label>Passwort<input name="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">Anmelden</button></form></section>`;
+    $('supabaseLogin').onsubmit = async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const button = event.currentTarget.querySelector('button[type="submit"]');
+      button.disabled = true;
+      button.textContent = 'Anmeldung läuft …';
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: String(form.get('email')).trim(),
+        password: String(form.get('password'))
+      });
+      if (signInError) renderLogin('Anmeldung fehlgeschlagen. Prüfe E-Mail-Adresse und Passwort.');
+    };
+  }
+
+  function renderAuthError(message) {
+    setStatus('Verbindungsfehler');
+    $('app').innerHTML = `<section class="auth-shell"><div class="panel auth-panel"><p class="auth-kicker">ZFC · IMS</p><h1>Supabase nicht erreichbar</h1><p>${esc(message)}</p><button onclick="location.reload()">Erneut versuchen</button></div></section>`;
+  }
+
+  function addLogoutButton() {
+    let button = document.getElementById('supabaseLogout');
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'supabaseLogout';
+      button.textContent = 'Abmelden';
+      button.onclick = async () => {
+        await supabase.auth.signOut();
+      };
+      document.querySelector('header').appendChild(button);
+    }
+  }
+
+  function serialized(record) {
+    return JSON.stringify(record);
+  }
+
+  function localRecords() {
+    const quickdocs = (db.quickdocs || []).map(record => ({ ...record, module: 'quickdocs' }));
+    return [...db.records, ...quickdocs];
+  }
+
+  function updateLocalCache() {
+    originalSave();
+  }
+
+  async function fetchRemoteRecords() {
+    const { data, error } = await supabase
+      .from('app_records')
+      .select('id,payload,created_by')
+      .order('id');
+    if (error) throw error;
+    return data || [];
+  }
+
+  function applyRemoteRecords(rows) {
+    db.records = rows.filter(row => row.payload.module !== 'quickdocs').map(row => row.payload);
+    db.quickdocs = rows.filter(row => row.payload.module === 'quickdocs').map(row => row.payload);
+    ownedRecordIds = new Set(rows.filter(row => row.created_by === session.user.id).map(row => row.id));
+    lastSynced = new Map(rows.map(row => [row.id, serialized(row.payload)]));
+    updateLocalCache();
+  }
+
+  async function loadRemoteRecords(allowLocalBootstrap = true) {
+    let rows = await fetchRemoteRecords();
+    const local = localRecords();
+    if (allowLocalBootstrap && isManager() && rows.length === 0 && local.length) {
+      const { error } = await supabase.from('app_records').insert(local.map(record => ({ id: record.id, payload: record })));
+      if (error) throw error;
+      rows = await fetchRemoteRecords();
+    }
+    applyRemoteRecords(rows);
+  }
+
+  async function refreshFromRealtime() {
+    if (!session || syncTimer || pushing) return;
+    try {
+      await loadRemoteRecords(false);
+      if (current === 'user-management') await renderUsers();
+      else originalRender();
+    } catch (error) {
+      setStatus('Synchronisierung fehlgeschlagen');
+      console.error('Supabase-Realtime-Sync:', error.message);
+    }
+  }
+
+  function startRealtime() {
+    if (recordChannel) supabase.removeChannel(recordChannel);
+    recordChannel = supabase.channel(`zfc-${session.user.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_records' }, refreshFromRealtime)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, payload => {
+        if (payload.new?.id === session.user.id) refreshOwnProfile();
+        else if (current === 'user-management' && isManager()) renderUsers();
+      })
+      .subscribe(status => {
+        if (status === 'SUBSCRIBED') setStatus('Echtzeit verbunden', true);
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setStatus('Echtzeit getrennt');
+      });
+  }
+
+  async function refreshOwnProfile() {
+    const previousRole = profile?.role;
+    const { data, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', session.user.id).single();
+    if (error || !data) return;
+    profile = data;
+    db.viewRole = ({ tier2: 'Tier 2', tier3: 'Tier 3', tier3_manager: 'Tier 3 Manager' })[profile.role] || 'Tier 2';
+    db.profile = profile.display_name || profile.email || session.user.email;
+    await loadRemoteRecords(false);
+    if (profile.role === 'tier2') current = 'portal';
+    else if (previousRole === 'tier2' || (current === 'user-management' && !isManager())) current = 'dashboard';
+    window.nav();
+    window.render();
+  }
+
+  function schedulePush() {
+    if (!session || !profile) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushChangedRecords, 350);
+  }
+
+  async function pushChangedRecords() {
+    syncTimer = null;
+    if (!session || !profile) return;
+    if (pushing) {
+      pushAgain = true;
+      return;
+    }
+    pushing = true;
+    try {
+      const changed = localRecords().filter(record => {
+        if (lastSynced.get(record.id) === serialized(record)) return false;
+        if (isManager()) return true;
+        if (record.module === 'quickdocs') return true;
+        const isNewSubmission = ['applications', 'cases', 'documents'].includes(record.module)
+          && record.status === 'In Prüfung'
+          && record.confidentiality !== 'Öffentlich';
+        return ownedRecordIds.has(record.id) || isNewSubmission;
+      });
+      if (changed.length) {
+        const { error } = await supabase.from('app_records').upsert(
+          changed.map(record => ({ id: record.id, payload: record })),
+          { onConflict: 'id' }
+        );
+        if (error) throw error;
+        changed.forEach(record => {
+          lastSynced.set(record.id, serialized(record));
+          ownedRecordIds.add(record.id);
+        });
+      }
+      {
+        const currentIds = new Set(localRecords().map(record => record.id));
+        const deletedIds = [...lastSynced.keys()].filter(id => {
+          if (currentIds.has(id)) return false;
+          if (isManager()) return true;
+          return ownedRecordIds.has(id) && JSON.parse(lastSynced.get(id)).module === 'quickdocs';
+        });
+        if (deletedIds.length) {
+          const { error } = await supabase.from('app_records').delete().in('id', deletedIds);
+          if (error) throw error;
+          deletedIds.forEach(id => {
+            lastSynced.delete(id);
+            ownedRecordIds.delete(id);
+          });
+        }
+      }
+      setStatus('Echtzeit verbunden', true);
+    } catch (error) {
+      setStatus('Synchronisierung fehlgeschlagen');
+      toast(`Supabase-Synchronisierung fehlgeschlagen: ${error.message}`);
+    } finally {
+      pushing = false;
+      if (pushAgain) {
+        pushAgain = false;
+        schedulePush();
+      }
+    }
+  }
+
+  function roleTitle(role) {
+    return ({ tier2: 'Tier 2 · Mitarbeitende', tier3: 'Tier 3 · Fachbereich', tier3_manager: 'Tier 3 Manager · Leitung' })[role] || 'Unbekannte Rolle';
+  }
+
+  async function renderUsers() {
+    if (!isManager()) {
+      $('app').innerHTML = heading('Kein Zugriff', 'Die Benutzer- und Rollenverwaltung ist Tier-3-Managern vorbehalten.');
+      return;
+    }
+    $('app').innerHTML = heading('Benutzer & Rollen', 'Konten werden in Supabase erstellt; hier werden ihre Rollen verwaltet.')
+      + '<div class="notice">Tier-3-Manager verwalten Benutzer, alle Vorgänge und Freigaben. Tier 3 sieht zusätzlich interne, nicht vertrauliche Vorgänge. Tier 2 sieht veröffentlichte Inhalte und eigene Einreichungen.</div>'
+      + `<div class="grid"><div class="panel"><h2>Tier 2 · Mitarbeitende</h2><p class="muted">Veröffentlichte Richtlinien und Prozesse sowie eigene Einreichungen.</p></div><div class="panel"><h2>Tier 3 · Fachbereich</h2><p class="muted">Zusätzlich interne, nicht vertrauliche Inhalte und eigene Vorgänge.</p></div><div class="panel"><h2>Tier 3 Manager · Leitung</h2><p class="muted">Vollzugriff, Prozess- und Richtlinienpflege, Veröffentlichung und Rollenvergabe.</p></div></div>`
+      + '<div class="panel"><div class="toolbar"><div><h2>Benutzerkonten</h2><p class="muted">Neue Konten legst du im Supabase Dashboard unter Authentication an.</p></div><button onclick="renderUsers()" title="Liste aktualisieren">Aktualisieren</button></div><div id="userRows" class="muted">Benutzer werden geladen …</div></div>';
+    const { data, error } = await supabase.from('profiles').select('id,email,display_name,role,created_at').order('created_at');
+    if (error) {
+      const container = $('userRows');
+      if (container) container.textContent = `Benutzerliste konnte nicht geladen werden: ${error.message}`;
+      return;
+    }
+    const users = data || [];
+    const container = $('userRows');
+    if (!container) return;
+    container.innerHTML = `<div class="tablewrap"><table><thead><tr><th>Benutzer</th><th>Angelegt</th><th>Rolle</th><th>Ändern</th></tr></thead><tbody>${users.map(user => `<tr><td><strong>${esc(user.display_name || user.email || 'Unbenannt')}</strong><br><span class="muted">${esc(user.email || '')}</span></td><td>${esc(user.created_at ? new Date(user.created_at).toLocaleDateString('de-DE') : '—')}</td><td>${esc(roleTitle(user.role))}</td><td><select aria-label="Rolle für ${esc(user.email || user.id)}" ${user.id === session.user.id ? 'disabled title="Die eigene Rolle kann hier nicht geändert werden."' : ''} onchange="changeUserRole('${esc(user.id)}',this.value)"><option value="tier2" ${user.role === 'tier2' ? 'selected' : ''}>Tier 2 · Mitarbeitende</option><option value="tier3" ${user.role === 'tier3' ? 'selected' : ''}>Tier 3 · Fachbereich</option><option value="tier3_manager" ${user.role === 'tier3_manager' ? 'selected' : ''}>Tier 3 Manager · Leitung</option></select></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Keine Benutzerkonten gefunden.</td></tr>'}</tbody></table></div>`;
+  }
+
+  async function changeUserRole(userId, role) {
+    if (!isManager() || !['tier2', 'tier3', 'tier3_manager'].includes(role) || userId === session.user.id) return;
+    const { error } = await supabase.from('profiles').update({ role }).eq('id', userId);
+    if (error) {
+      toast(`Rolle konnte nicht geändert werden: ${error.message}`);
+      await renderUsers();
+      return;
+    }
+    toast('Rolle gespeichert.');
+    await renderUsers();
+  }
+
+  async function activateSession(nextSession) {
+    if (session?.user.id === nextSession?.user.id && profile) {
+      session = nextSession;
+      return;
+    }
+    session = nextSession;
+    if (recordChannel) {
+      await supabase.removeChannel(recordChannel);
+      recordChannel = null;
+    }
+    if (!session) {
+      profile = null;
+      renderLogin();
+      return;
+    }
+    setStatus('Profil wird geladen …');
+    const { data, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', session.user.id).single();
+    if (error || !data) {
+      profile = null;
+      renderAuthError('Für dieses Konto wurde kein Mitarbeiterprofil gefunden. Prüfe den Auth-Benutzer-Trigger im Supabase SQL-Editor.');
+      return;
+    }
+    profile = data;
+    db.viewRole = ({ tier2: 'Tier 2', tier3: 'Tier 3', tier3_manager: 'Tier 3 Manager' })[profile.role] || 'Tier 2';
+    db.profile = profile.display_name || profile.email || session.user.email;
+    ensureClientSequence();
+    originalSave();
+    try {
+      await loadRemoteRecords();
+      startRealtime();
+      addLogoutButton();
+      current = profile.role === 'tier2' ? 'portal' : 'dashboard';
+      window.nav();
+      window.render();
+    } catch (loadError) {
+      renderAuthError(`Daten konnten nicht geladen werden. Wende zuerst supabase-setup.sql im Supabase SQL-Editor an. ${loadError.message}`);
+    }
+  }
+
+  window.save = action => {
+    ensureClientSequence();
+    originalSave(action);
+    schedulePush();
+  };
+
+  window.edit = (id, module) => {
+    const record = db.records.find(item => item.id === id);
+    const targetModule = record?.module || module;
+    if (!isManager() && ['processes', 'guidelines'].includes(targetModule)) {
+      toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
+      return;
+    }
+    if (record && !isManager() && !ownedRecordIds.has(record.id)) {
+      toast('Du kannst nur eigene Vorgänge bearbeiten.');
+      return;
+    }
+    originalEdit(id, module);
+  };
+
+  window.isRemoteRecordOwner = id => ownedRecordIds.has(id);
+
+  window.print = () => {
+    const printSheet = $('printsheet');
+    if (printSheet) printSheet.innerHTML = printSheet.innerHTML.replace('ZENITH FORMULA CHAMPIONSHIP · Tier 3 Administration', 'ZENITH FORMULA CHAMPIONSHIP · Tier 3 Manager');
+    originalPrint();
+  };
+
+  window.go = id => {
+    if (id === 'user-management') {
+      if (!isManager()) {
+        toast('Die Benutzerverwaltung ist Tier-3-Managern vorbehalten.');
+        return;
+      }
+      current = id;
+      window.nav();
+      window.render();
+      return;
+    }
+    originalGo(id);
+  };
+
+  window.renderUsers = renderUsers;
+  window.changeUserRole = changeUserRole;
+  window.render = () => {
+    if (!session) {
+      renderLogin();
+      return;
+    }
+    if (!profile) return;
+    ensureRolePicker();
+    addLogoutButton();
+    if (current === 'user-management') {
+      renderUsers();
+      return;
+    }
+    originalRender();
+    if (current === 'system') {
+      const profilePanel = $('app').querySelector('.panel');
+      if (profilePanel) profilePanel.innerHTML = `<h2>Supabase-Konto</h2><p><strong>${esc(profile.display_name || profile.email || session.user.email)}</strong></p><p class="muted">${esc(profile.email || session.user.email)} · ${esc(roleTitle(profile.role))}</p><p class="muted">Die Anmeldung und Rolle werden von Supabase verwaltet. Rollen änderst du unter „Benutzer &amp; Rollen“.</p>`;
+      const backupPanel = $('app').querySelectorAll('.panel')[1];
+      backupPanel?.insertAdjacentHTML('afterbegin', '<p class="notice">Wichtig: Ein Wiederherstellen kann beim nächsten Sync Cloud-Einträge ersetzen oder entfernen. Exportiere vorher eine aktuelle Sicherung.</p>');
+    }
+  };
+
+  function loadSupabaseSdk() {
+    if (window.supabase?.createClient) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('Supabase JavaScript SDK konnte nicht geladen werden.'));
+      document.head.appendChild(script);
+    });
+  }
+
+  const styles = document.createElement('style');
+  styles.textContent = '#rolePicker{display:inline-flex;align-items:center;width:auto;min-height:38px;padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}#supabaseStatus{font-size:12px;color:var(--muted);white-space:nowrap}#supabaseStatus[data-connected="true"]{color:#26734d}.auth-shell{min-height:calc(100vh - 80px);display:grid;place-items:center;padding:24px}.auth-panel{width:min(100%,460px);padding:30px}.auth-panel h1{margin-bottom:8px}.auth-panel label{display:block;margin:18px 0}.auth-panel button{width:100%}.auth-kicker{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--accent)}.auth-error{color:#9a342f}#supabaseLogout{white-space:nowrap}@media(max-width:700px){#supabaseStatus{display:none}.auth-shell{min-height:calc(100vh - 60px)}.auth-panel{padding:22px}}';
+  document.head.appendChild(styles);
+  document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
+  $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';
+
+  loadSupabaseSdk().then(() => {
+    supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+    supabase.auth.onAuthStateChange((_event, nextSession) => {
+      window.setTimeout(() => activateSession(nextSession), 0);
+    });
+  }).catch(error => renderAuthError(error.message));
+})();

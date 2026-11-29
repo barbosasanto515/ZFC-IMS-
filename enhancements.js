@@ -12,6 +12,7 @@ let processFormDraftId = '';
 let processFormState = null;
 let createProcessFormAfterSave = false;
 let selectedQuickLayout = '';
+let processWorkspaceTab = 'overview';
 
 const quickLayouts = [
   { id: 'official-letter', name: 'Offizielles Anschreiben', description: 'Briefkopf, Empfängerfeld, Betreff und Unterschrift.', kind: 'letter', accent: '#18365d' },
@@ -31,16 +32,17 @@ const quickLayouts = [
   { id: 'training-record', name: 'Schulungsnachweis', description: 'Teilnahme, Kursdetails und Bestätigung.', kind: 'training', accent: '#32727a' }
 ];
 
-db.viewRole = db.viewRole === 'Tier 2' ? 'Tier 2' : 'Tier 3';
+db.viewRole = ['Tier 2', 'Tier 3', 'Tier 3 Manager'].includes(db.viewRole) ? db.viewRole : 'Tier 3 Manager';
 if (!Array.isArray(db.quickdocs)) db.quickdocs = [];
 if (!Number.isInteger(db.quickdocSeq)) db.quickdocSeq = 0;
 cfg.applications[2] += '|Formulareingabe';
 groups.forEach(group => {
-  group[1] = group[1].filter(([id]) => id !== 'teams');
+  group[1] = group[1].filter(([id]) => !['teams', 'processes', 'guidelines'].includes(id));
 });
 groups.find(group => group[0] === 'Administration')?.[1].push(['quickdocs', 'Sofortdokumente']);
+groups.find(group => group[0] === 'Administration')?.[1].push(['user-management', 'Benutzer & Rollen']);
 groups.find(group => group[0] === 'Governance & Compliance')?.[1].push(
-  ['process-workspace', 'Prozess anlegen'],
+  ['process-workspace', 'Prozessmanagement'],
   ['process-knowledgebase', 'Prozess Knowledgebase']
 );
 
@@ -48,24 +50,25 @@ function tier2() {
   return db.viewRole === 'Tier 2';
 }
 
+function tier3() {
+  return db.viewRole === 'Tier 3';
+}
+
+function tier3Manager() {
+  return db.viewRole === 'Tier 3 Manager';
+}
+
 function ensureRolePicker() {
-  let picker = $('rolePicker');
-  if (!picker) {
-    picker = document.createElement('select');
-    picker.id = 'rolePicker';
-    picker.setAttribute('aria-label', 'Ansicht auswählen');
-    picker.innerHTML = '<option>Tier 3</option><option>Tier 2</option>';
-    picker.onchange = () => {
-      db.viewRole = picker.value;
-      save('Ansicht gewechselt: ' + db.viewRole);
-      current = 'dashboard';
-      tier2Page = 'overview';
-      nav();
-      render();
-    };
-    document.querySelector('header').insertBefore(picker, document.querySelector('header').firstChild);
+  let badge = $('rolePicker');
+  if (badge?.tagName === 'SELECT') badge.remove();
+  badge = $('rolePicker');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.id = 'rolePicker';
+    badge.setAttribute('aria-label', 'Zugewiesene Rolle');
+    document.querySelector('header').insertBefore(badge, document.querySelector('header').firstChild);
   }
-  picker.value = db.viewRole;
+  badge.textContent = db.viewRole;
 }
 
 function enhancedNav() {
@@ -82,6 +85,21 @@ function enhancedNav() {
     ];
     $('nav').innerHTML = `<details open><summary>Tier 2 Bereich</summary>${pages.map(([id, name]) =>
       `<button class="${tier2Page === (id === 'portal-process-knowledgebase' ? 'knowledgebase' : id.replace('portal-', '')) || (id === 'portal' && tier2Page === 'overview') ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
+    ).join('')}</details>`;
+    return;
+  }
+  if (tier3()) {
+    const pages = [
+      ['dashboard', 'Übersicht'],
+      ['process-workspace', 'Prozessmanagement'],
+      ['process-knowledgebase', 'Prozessbibliothek'],
+      ['applications', 'Anträge'],
+      ['cases', 'Meldungen'],
+      ['documents', 'Dokumente'],
+      ['quickdocs', 'Sofortdokumente']
+    ];
+    $('nav').innerHTML = `<details open><summary>Tier 3 Bereich</summary>${pages.map(([id, name]) =>
+      `<button class="${id === current ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
     ).join('')}</details>`;
     return;
   }
@@ -107,6 +125,16 @@ function enhancedGo(id) {
     enhancedNav();
     enhancedRender();
     return;
+  }
+  if (tier3() && !['dashboard', 'process-workspace', 'process-knowledgebase', 'applications', 'cases', 'documents', 'quickdocs'].includes(id)) {
+    toast('Dieser Bereich ist Tier-3-Managern vorbehalten.');
+    return;
+  }
+  if (id === 'processes' || id === 'guidelines') {
+    processWorkspaceTab = id;
+    id = 'process-workspace';
+  } else if (id === 'process-workspace') {
+    processWorkspaceTab = 'overview';
   }
   if (id === 'teams') return;
   if (['process-workspace', 'process-knowledgebase'].includes(id)) {
@@ -138,14 +166,21 @@ function enhancedDashboard() {
     record.confidentiality === 'Öffentlich' &&
     ['Genehmigt', 'Abgeschlossen'].includes(record.status)
   ).length;
-  return heading('Tier 3 Administration', today() + ' · Verwaltung und Freigabe')
-    + '<div class="notice">Tier 3 Arbeitsbereich · Verwalte Fahrer und Rennen, bearbeite Einsendungen und veröffentliche freigegebene Ressourcen für Tier 2.</div>'
+  const title = tier3Manager() ? 'Tier 3 Manager' : 'Tier 3 Arbeitsbereich';
+  const notice = tier3Manager()
+    ? 'Verwalte Vorgänge, pflege Prozesse und Richtlinien und veröffentliche freigegebene Inhalte für Tier 2 und Tier 3.'
+    : 'Sieh interne, nicht vertrauliche Vorgänge ein und arbeite an deinen zugewiesenen Einreichungen.';
+  const modules = tier3()
+    ? ['applications', 'cases', 'documents', 'quickdocs']
+    : ['championship', 'race', 'drivers', 'applications', 'cases', 'processes', 'guidelines', 'documents', 'quickdocs'];
+  return heading(title, today() + ' · Verwaltung und Freigabe')
+    + `<div class="notice">${notice}</div>`
     + `<div class="grid">${metric(records.filter(record => ['applications', 'cases'].includes(record.module) && record.status === 'In Prüfung').length, 'Einsendungen zur Prüfung')}${metric(records.filter(record => record.module === 'championship').length, 'Championship-Aufstellungen')}${metric(records.filter(record => record.module === 'drivers').length, 'Registrierte Fahrer')}${metric(publicCount, 'Öffentliche Ressourcen')}</div>`
     + '<div class="panel"><h2>Arbeitsbereiche</h2><div class="grid">'
-    + ['championship', 'race', 'drivers', 'applications', 'cases', 'processes', 'guidelines', 'documents', 'quickdocs'].map(module =>
+    + modules.map(module =>
       `<button style="text-align:left" onclick="go('${module}')"><strong>${esc(label(module))}</strong><br><span class="muted">${module === 'quickdocs' ? (db.quickdocs || []).length : records.filter(record => record.module === module).length} Einträge</span></button>`
     ).join('')
-    + '</div></div><div class="panel"><h2>Tier 2 Portal prüfen</h2><p class="muted">Wechsle die Ansicht oben rechts. Tier 2 kann freigegebene öffentliche Ressourcen abrufen und Vorgänge einreichen.</p></div>'
+    + `</div></div><div class="panel"><h2>${tier3Manager() ? 'Prozesse und Richtlinien' : 'Arbeitsabläufe'}</h2><p class="muted">${tier3Manager() ? 'Pflege Inhalte und veröffentliche sie für Tier 2 und Tier 3.' : 'Öffne veröffentlichte Prozesse oder starte einen dokumentbasierten Vorgang.'}</p><button onclick="go('process-workspace')">Prozessmanagement öffnen</button></div>`
     + logView();
 }
 
@@ -240,8 +275,8 @@ function processFormTemplate(process) {
 }
 
 function createProcessWithForm() {
-  if (tier2()) {
-    toast('Prozesse können nur im Tier-3-Bereich angelegt werden.');
+  if (!tier3Manager()) {
+    toast('Prozesse können nur von Tier-3-Managern angelegt werden.');
     return;
   }
   createProcessFormAfterSave = true;
@@ -249,8 +284,8 @@ function createProcessWithForm() {
 }
 
 function openProcessFormBuilder(id) {
-  if (tier2()) {
-    toast('Prozessformulare können nur im Tier-3-Bereich gestaltet werden.');
+  if (!tier3Manager()) {
+    toast('Prozessformulare können nur von Tier-3-Managern gestaltet werden.');
     return;
   }
   const process = db.records.find(record => record.id === id && record.module === 'processes');
@@ -347,11 +382,118 @@ function processFormManagementPanel() {
   return `<div class="panel"><div class="toolbar"><div><h2>Formulare zu Prozessen</h2><p class="muted">Jeder Prozess kann ein eigenes, thematisch angepasstes Mehrschrittformular besitzen.</p></div><button onclick="go('process-workspace')">Prozesse anlegen und ausführen</button></div>${processes.map(process => `<div class="toolbar"><div><strong>${esc(process.title)}</strong><div class="muted">${process.processFormSteps?.length || 0} Formularschritt(e) · ${esc(process.id)}</div></div><div><button onclick="openProcessFormBuilder('${process.id}')">${process.processFormSteps?.length ? 'Formular bearbeiten' : 'Formular erstellen'}</button> <button onclick="openProcessKnowledgebase('${process.id}')">Wissensseite</button></div></div>`).join('') || '<p class="muted">Lege zuerst einen Prozess an.</p>'}</div>`;
 }
 
+function isPublishedWorkspaceItem(record) {
+  return record?.confidentiality === 'Öffentlich' && ['Genehmigt', 'Abgeschlossen'].includes(record.status);
+}
+
+function setProcessWorkspaceTab(tabName) {
+  if (!['overview', 'processes', 'guidelines', 'start'].includes(tabName)) return;
+  processWorkspaceTab = tabName;
+  enhancedRender();
+}
+
+function publishWorkspaceItem(id) {
+  if (!tier3Manager()) {
+    toast('Veröffentlichen können nur Tier-3-Manager.');
+    return;
+  }
+  const record = db.records.find(item => item.id === id && ['processes', 'guidelines'].includes(item.module));
+  if (!record) return;
+  record.confidentiality = 'Öffentlich';
+  record.status = 'Genehmigt';
+  record.updated = now();
+  save(`Veröffentlicht: ${record.title}`);
+  enhancedRender();
+  toast(`${record.title} ist jetzt in Tier 2 und Tier 3 verfügbar.`);
+}
+
+function unpublishWorkspaceItem(id) {
+  if (!tier3Manager()) return;
+  const record = db.records.find(item => item.id === id && ['processes', 'guidelines'].includes(item.module));
+  if (!record) return;
+  record.confidentiality = 'Intern';
+  record.status = 'Entwurf';
+  record.updated = now();
+  save(`Veröffentlichung zurückgezogen: ${record.title}`);
+  enhancedRender();
+  toast('Veröffentlichung zurückgezogen.');
+}
+
+function startOpenProcessDocument(processId = '') {
+  if (tier2()) {
+    toast('Dokumentvorgänge können aus dem Tier-2-Bereich eingereicht werden.');
+    return;
+  }
+  const process = processId ? db.records.find(item => item.id === processId && item.module === 'processes') : null;
+  if (processId && !isPublishedWorkspaceItem(process)) {
+    toast('Nur veröffentlichte Prozesse können gestartet werden.');
+    return;
+  }
+  enhancedEdit(null, 'documents');
+  const form = $('recordForm');
+  if (!form || !process) return;
+  const processField = document.createElement('label');
+  processField.className = 'wide';
+  processField.innerHTML = `Zugehöriger veröffentlichter Prozess<input value="${esc(process.title)}" readonly><input type="hidden" name="processId" value="${esc(process.id)}"><input type="hidden" name="processName" value="${esc(process.title)}">`;
+  form.querySelector('.actions').before(processField);
+}
+
+function processWorkspaceTable(records, kind, canManage) {
+  const rows = records.map(record => {
+    const published = isPublishedWorkspaceItem(record);
+    const actions = [];
+    if (kind === 'processes') {
+      actions.push(`<button onclick="openProcessKnowledgebase('${record.id}')">Details</button>`);
+      if (canManage) {
+        actions.push(`<button onclick="edit('${record.id}')">Bearbeiten</button>`);
+        actions.push(`<button onclick="openProcessFormBuilder('${record.id}')">${record.processFormSteps?.length ? 'Formular' : 'Formular anlegen'}</button>`);
+      }
+      if (published) {
+        actions.push(record.processFormSteps?.length
+          ? `<button class="primary" onclick="startProcessForm('${record.id}')">Starten</button>`
+          : `<button class="primary" onclick="startOpenProcessDocument('${record.id}')">Dokumentvorgang starten</button>`);
+      }
+    } else {
+      actions.push(`<button onclick="openGuidelinePreview('${record.id}')">Ansehen</button>`);
+      if (canManage) actions.push(`<button onclick="edit('${record.id}')">Bearbeiten</button>`);
+    }
+    if (canManage) actions.push(published
+      ? `<button class="danger" onclick="unpublishWorkspaceItem('${record.id}')">Zurückziehen</button>`
+      : `<button class="primary" onclick="publishWorkspaceItem('${record.id}')">Veröffentlichen</button>`);
+    return `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.type)} · ${esc(record.id)}</span></td><td>${esc(record.status)}</td><td>${esc(record.confidentiality || 'Intern')}</td><td>${kind === 'processes' ? `${record.processFormSteps?.length || 0} Schritte` : esc(record.version || '—')}</td><td><div class="actions">${actions.join(' ')}</div></td></tr>`;
+  }).join('');
+  return `<div class="tablewrap"><table><thead><tr><th>${kind === 'processes' ? 'Prozess' : 'Richtlinie'}</th><th>Status</th><th>Sichtbarkeit</th><th>${kind === 'processes' ? 'Formular' : 'Version'}</th><th>Aktionen</th></tr></thead><tbody>${rows || `<tr><td colspan="5" class="muted">${kind === 'processes' ? 'Noch keine Prozesse vorhanden.' : 'Noch keine Richtlinien vorhanden.'}</td></tr>`}</tbody></table></div>`;
+}
+
+function openGuidelinePreview(id) {
+  const record = db.records.find(item => item.id === id && item.module === 'guidelines');
+  if (!record) return;
+  $('modal').innerHTML = `<div class="top"><div><h2>${esc(record.title)}</h2><p class="muted">${esc(record.type)} · ${esc(record.id)} · ${esc(record.status)}</p></div><button onclick="$('modal').close()">✕</button></div><p class="notice">${esc(record.confidentiality || 'Intern')} · ${isPublishedWorkspaceItem(record) ? 'Veröffentlicht' : 'Nicht veröffentlicht'}</p><div class="process-kb-content">${knowledgebaseSection('Geltungsbereich / Beschreibung', record.notes)}${knowledgebaseSection('Richtlinie', record.content || record.requirements)}${knowledgebaseSection('Version und Referenzen', `${record.version || '1.0'}\n${record.reference || ''}`)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button>${tier3Manager() ? `<button onclick="$('modal').close();edit('${record.id}')">Bearbeiten</button>` : ''}</div>`;
+  if (!$('modal').open) $('modal').showModal();
+}
+
 function processWorkspacePage() {
   const processes = db.records.filter(record => record.module === 'processes' && record.status !== 'Archiviert');
-  return heading('Prozess anlegen', 'Prozesse erstellen, passende Formulare gestalten und Abläufe testen', '<button class="primary" onclick="createProcessWithForm()">+ Prozess erstellen</button>')
-    + '<div class="notice">Beim Erstellen eines Prozesses kannst du direkt ein passendes Mehrschrittformular anlegen. Die Formularfelder werden anhand von Kategorie und Thema vorgeschlagen und bleiben bearbeitbar.</div>'
-    + `<div class="panel"><h2>Prozesse verwalten und ausführen</h2>${processes.length ? `<div class="process-workspace-list">${processes.map(process => `<article class="panel process-workspace-card"><div><h3>${esc(process.title)}</h3><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p><p>${esc(process.notes || process.requirements || 'Keine Kurzbeschreibung hinterlegt.')}</p><p class="muted">${process.processFormSteps?.length || 0} Formularschritt(e)</p></div><div class="actions"><button onclick="edit('${process.id}')">Prozess bearbeiten</button><button onclick="openProcessFormBuilder('${process.id}')">${process.processFormSteps?.length ? 'Formular gestalten' : 'Formular erstellen'}</button><button onclick="openProcessKnowledgebase('${process.id}')">Knowledgebase</button>${process.processFormSteps?.length ? `<button class="primary" onclick="startProcessForm('${process.id}')">Ausführen</button>` : ''}</div></article>`).join('')}</div>` : '<p class="muted">Noch keine Prozesse angelegt. Starte mit „Prozess erstellen“.</p>'}</div>`;
+  const guidelines = db.records.filter(record => record.module === 'guidelines' && record.status !== 'Archiviert');
+  const publishedProcesses = processes.filter(isPublishedWorkspaceItem);
+  const canManage = tier3Manager();
+  const managerActions = canManage
+    ? '<button class="primary" onclick="createProcessWithForm()">+ Prozess erstellen</button><button onclick="enhancedEdit(null,\'guidelines\')">+ Richtlinie erstellen</button>'
+    : '';
+  const tabsMarkup = `<div class="tabs">${[['overview', 'Übersicht'], ['processes', `Prozesse ${processes.length}`], ['guidelines', `Richtlinien ${guidelines.length}`], ['start', 'Starten']].map(([id, title]) => `<button class="${processWorkspaceTab === id ? 'active' : ''}" onclick="setProcessWorkspaceTab('${id}')">${title}</button>`).join('')}</div>`;
+  let content = '';
+  if (processWorkspaceTab === 'processes') {
+    content = `<div class="panel"><div class="toolbar"><div><h2>Prozesse</h2><p class="muted">Entwürfe bleiben intern. Nur veröffentlichte Prozesse erscheinen bei Tier 2.</p></div>${canManage ? '<button class="primary" onclick="createProcessWithForm()">+ Prozess erstellen</button>' : ''}</div>${processWorkspaceTable(processes, 'processes', canManage)}</div>`;
+  } else if (processWorkspaceTab === 'guidelines') {
+    content = `<div class="panel"><div class="toolbar"><div><h2>Richtlinien</h2><p class="muted">Öffentliche Richtlinien werden nach der Freigabe in Tier 2 und Tier 3 angezeigt.</p></div>${canManage ? '<button class="primary" onclick="enhancedEdit(null,\'guidelines\')">+ Richtlinie erstellen</button>' : ''}</div>${processWorkspaceTable(guidelines, 'guidelines', canManage)}</div>`;
+  } else if (processWorkspaceTab === 'start') {
+    content = `<div class="panel"><div class="toolbar"><div><h2>Veröffentlichte Prozesse starten</h2><p class="muted">Starte ein Prozessformular oder lege für einen dokumentbasierten Ablauf einen einzelnen Vorgang an.</p></div><button onclick="startOpenProcessDocument()">Dokumentvorgang starten</button></div>${processWorkspaceTable(publishedProcesses, 'processes', false)}</div>`;
+  } else {
+    content = `<div class="grid">${metric(publishedProcesses.length, 'Startbare Prozesse')}${metric(guidelines.filter(isPublishedWorkspaceItem).length, 'Veröffentlichte Richtlinien')}${metric(processes.filter(record => !isPublishedWorkspaceItem(record)).length, 'Nicht veröffentlichte Prozesse')}</div><div class="panel"><div class="toolbar"><div><h2>Jetzt starten</h2><p class="muted">Veröffentlichte Abläufe stehen Tier 2 und Tier 3 zur Verfügung.</p></div><button class="primary" onclick="setProcessWorkspaceTab('start')">Prozess auswählen</button><button onclick="startOpenProcessDocument()">Dokumentvorgang starten</button></div>${processWorkspaceTable(publishedProcesses.slice(0, 5), 'processes', false)}</div><div class="panel"><div class="toolbar"><div><h2>Zuletzt aktualisierte Richtlinien</h2><p class="muted">${guidelines.filter(isPublishedWorkspaceItem).length} veröffentlicht</p></div><button onclick="setProcessWorkspaceTab('guidelines')">Alle Richtlinien</button></div>${processWorkspaceTable(guidelines.filter(isPublishedWorkspaceItem).slice(0, 5), 'guidelines', false)}</div>`;
+  }
+  return heading('Prozessmanagement', canManage ? 'Prozesse und Richtlinien verwalten, prüfen und veröffentlichen' : 'Interne Abläufe einsehen und veröffentlichte Vorgänge starten', managerActions)
+    + `<div class="notice">${canManage ? 'Tier-3-Manager können Prozesse und Richtlinien erstellen, Formulare gestalten und Inhalte veröffentlichen. Veröffentlichungen sind für Tier 2 und Tier 3 sichtbar.' : 'Du kannst interne, nicht vertrauliche Abläufe einsehen. Starten kannst du veröffentlichte Prozesse oder einen dokumentbasierten Vorgang.'}</div>`
+    + tabsMarkup + content;
 }
 
 function processKnowledgebaseRecords() {
@@ -363,7 +505,7 @@ function processKnowledgebaseRecords() {
 function processKnowledgebasePage() {
   const processes = processKnowledgebaseRecords();
   return heading('Prozess Knowledgebase', 'Prozessbeschreibungen und Arbeitsschritte nachlesen')
-    + (tier2() ? tier2Notice() : '<div class="notice">Tier 3 sieht alle aktiven Prozesse. Tier 2 erhält nur öffentlich freigegebene Prozesse.</div>')
+    + (tier2() ? tier2Notice() : `<div class="notice">${tier3Manager() ? 'Tier-3-Manager sehen alle Prozesse.' : 'Tier 3 sieht interne, nicht vertrauliche Prozesse.'} Tier 2 erhält nur öffentlich freigegebene Prozesse.</div>`)
     + `<div class="panel"><div class="toolbar"><div><h2>Verfügbare Prozesse</h2><p class="muted">Wähle einen Prozess, um Zweck, Voraussetzungen, Schritte und Abschlussbedingungen zu lesen.</p></div><input style="max-width:320px" placeholder="Prozesse durchsuchen" oninput="filterProcessKnowledgebase(this.value)"></div><div id="processKnowledgebaseList" class="process-knowledgebase-grid">${processes.map(process => `<button class="panel process-knowledgebase-card" data-process-search="${esc(`${process.title} ${process.type} ${process.notes || ''}`.toLocaleLowerCase('de'))}" onclick="openProcessKnowledgebase('${process.id}')"><strong>${esc(process.title)}</strong><span class="muted">${esc(process.type)} · ${esc(process.id)}</span><span>${esc(process.notes || process.requirements || 'Prozessbeschreibung öffnen')}</span></button>`).join('') || '<p class="muted">Keine freigegebenen Prozesse verfügbar.</p>'}</div></div>`;
 }
 
@@ -388,15 +530,20 @@ function openProcessKnowledgebase(id) {
   }
   const formSteps = process.processFormSteps || [];
   $('modal').innerHTML = `<div class="top"><div><h2>${esc(process.title)}</h2><p class="muted">${esc(process.type)} · ${esc(process.id)} · ${esc(process.status)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="process-kb-content">${knowledgebaseSection('Zweck und Beschreibung', process.notes)}${knowledgebaseSection('Voraussetzungen und Pflichtdokumente', process.requirements)}${knowledgebaseSection('Prozessschritte', process.steps)}${knowledgebaseSection('Zuständigkeit und Genehmigung', process.approval)}${knowledgebaseSection('Abschlussbedingungen', process.completion)}${formSteps.length ? `<section class="process-kb-section"><h3>Zugeordnetes Formular</h3>${formSteps.map((step, index) => `<div class="panel"><strong>Schritt ${index + 1}: ${esc(step.title)}</strong><ul>${(step.fields || []).map(field => `<li>${esc(field.label)}${field.required ? ' · Pflichtfeld' : ''}${field.type === 'select' ? ` · Auswahl: ${esc((field.options || []).join(', '))}` : ''}</li>`).join('')}</ul></div>`).join('')}</section>` : ''}${!process.notes && !process.requirements && !process.steps && !process.approval && !process.completion && !formSteps.length ? '<p class="muted">Für diesen Prozess ist noch kein Inhalt hinterlegt.</p>' : ''}</div><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button>${!tier2() ? `<button type="button" onclick="edit('${process.id}')">Prozess bearbeiten</button>${formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozess ausführen</button>` : ''}` : formSteps.length ? `<button class="primary" type="button" onclick="startProcessForm('${process.id}')">Prozessformular starten</button>` : ''}</div>`;
+  if (!tier3Manager()) {
+    [...$('modal').querySelectorAll('button')].find(button => button.textContent.trim() === 'Prozess bearbeiten')?.remove();
+  }
   if (!$('modal').open) $('modal').showModal();
 }
 
 function startProcessForm(id) {
-  const process = tier2()
-    ? publicResources('processes').find(record => record.id === id)
-    : db.records.find(record => record.id === id && record.module === 'processes' && record.status !== 'Archiviert');
-  if (!process?.processFormSteps?.length) {
-    toast('Für diesen Prozess ist kein freigegebenes Formular verfügbar.');
+  const process = publicResources('processes').find(record => record.id === id);
+  if (!isPublishedWorkspaceItem(process)) {
+    toast('Nur veröffentlichte Prozesse können gestartet werden.');
+    return;
+  }
+  if (!process.processFormSteps?.length) {
+    toast('Dieser Prozess ist dokumentbasiert. Starte stattdessen einen Dokumentvorgang.');
     return;
   }
   processFormState = { processId: id, stepIndex: 0, answers: {} };
@@ -478,7 +625,7 @@ function submitProcessForm() {
     type: 'Formulareingabe',
     title: `${process.title} – ${today()}`,
     status: 'In Prüfung',
-    owner: 'Tier 3',
+    owner: 'Tier 3 Manager',
     confidentiality: 'Intern',
     reference: process.id,
     processId: process.id,
@@ -498,12 +645,12 @@ function submitProcessForm() {
   processFormState = null;
   $('modal').close();
   render();
-  toast('Anfrage an Tier 3 gesendet');
+  toast('Anfrage an Tier 3 Manager gesendet');
 }
 
 function processSubmissionDocumentMarkup(record) {
   const signature = record.signature;
-  return `<article class="process-submission-document"><div class="psd-brand">ZFC | IMS <span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="psd-status">${signature ? 'OFFIZIELL UNTERSCHRIEBEN' : 'ENTWURF · NICHT UNTERSCHRIEBEN'}</p><h1>${esc(record.title)}</h1><p class="psd-reference">${esc(record.id)} · ${esc(record.processName || record.processId || '')}</p><div class="psd-content">${esc(record.documentContent || record.content || '')}</div><div class="psd-signature">${signature ? `<span class="psd-script">${esc(signature.signedBy)}</span><strong>${esc(signature.signedBy)}</strong><span>Leitung Tier 3 · ${esc(new Date(signature.signedAt).toLocaleDateString('de-DE'))}</span>` : '<span>Unterschrift Tier-3-Leitung: noch nicht abgelegt</span>'}</div></article>`;
+  return `<article class="process-submission-document"><div class="psd-brand">ZFC | IMS <span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="psd-status">${signature ? 'OFFIZIELL UNTERSCHRIEBEN' : 'ENTWURF · NICHT UNTERSCHRIEBEN'}</p><h1>${esc(record.title)}</h1><p class="psd-reference">${esc(record.id)} · ${esc(record.processName || record.processId || '')}</p><div class="psd-content">${esc(record.documentContent || record.content || '')}</div><div class="psd-signature">${signature ? `<span class="psd-script">${esc(signature.signedBy)}</span><strong>${esc(signature.signedBy)}</strong><span>Leitung Tier 3 Manager · ${esc(new Date(signature.signedAt).toLocaleDateString('de-DE'))}</span>` : '<span>Unterschrift der Tier-3-Manager-Leitung: noch nicht abgelegt</span>'}</div></article>`;
 }
 
 function printProcessSubmissionDocument(id) {
@@ -527,8 +674,8 @@ function previewProcessSubmission(id) {
 }
 
 function openProcessSubmissionEditor(id) {
-  if (tier2()) {
-    toast('Prozess-Einreichungen können nur im Tier-3-Bereich bearbeitet werden.');
+  if (!tier3Manager() && !window.isRemoteRecordOwner?.(id)) {
+    toast('Du kannst nur eigene Prozesseinreichungen bearbeiten.');
     return;
   }
   const record = db.records.find(item => item.id === id && item.module === 'applications' && item.type === 'Formulareingabe');
@@ -568,8 +715,8 @@ function openProcessSubmissionEditor(id) {
 }
 
 function openProcessSignatureDialog(id) {
-  if (tier2()) {
-    toast('Unterschriften können nur im Tier-3-Bereich abgelegt werden.');
+  if (!tier3Manager()) {
+    toast('Unterschriften dürfen nur Tier-3-Manager ablegen.');
     return;
   }
   const record = db.records.find(item => item.id === id && item.module === 'applications' && item.type === 'Formulareingabe');
@@ -610,6 +757,11 @@ function processSubmissionReviewPanel() {
 
 function enhancedEdit(id, module) {
   const existingRecord = db.records.find(record => record.id === id);
+  const targetModule = existingRecord?.module || module;
+  if (!tier3Manager() && ['processes', 'guidelines'].includes(targetModule)) {
+    toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
+    return;
+  }
   if (existingRecord?.module === 'applications' && existingRecord.type === 'Formulareingabe') {
     if (tier2()) {
       toast('Prozess-Einreichungen können nur im Tier-3-Bereich bearbeitet werden.');
@@ -667,9 +819,9 @@ function enhancedEdit(id, module) {
     }
   }
 
-  if (tier2() && !existing && ['applications', 'cases', 'documents'].includes(recordModule)) {
+  if (!tier3Manager() && !existing && ['applications', 'cases', 'documents'].includes(recordModule)) {
     form.querySelector('[name="status"]').value = 'In Prüfung';
-    form.querySelector('[name="owner"]').value = 'Tier 3';
+    form.querySelector('[name="owner"]').value = 'Tier 3 Manager';
   }
 
   if (recordModule !== 'championship') return;
@@ -832,7 +984,7 @@ function startPortalProcess(module) {
 }
 
 function tier2Notice() {
-  return '<div class="notice">Hier findest du von Tier 3 freigegebene Inhalte. Neue Einreichungen werden im lokalen Arbeitsbereich als „In Prüfung“ für Tier 3 abgelegt. Die Rollenansicht ist keine Anmeldung: Daten bleiben in diesem Browser und werden nicht zwischen Geräten synchronisiert.</div>';
+  return '<div class="notice">Hier findest du von Tier-3-Managern freigegebene Inhalte. Neue Einreichungen werden zur Bearbeitung an Tier 3 übermittelt. Daten und Freigaben werden zwischen angemeldeten Geräten synchronisiert.</div>';
 }
 
 function tier2DocumentList() {
@@ -847,7 +999,7 @@ function tier2DocumentTable(records = publicResources('documents').filter(record
 )) {
   return `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Kategorie</th><th>Version</th><th>Aktualisiert</th><th>Aktion</th></tr></thead><tbody>${records.map(record =>
     `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.type)}</td><td>${esc(record.version || '—')}</td><td>${esc(record.updated || record.created ? new Date(record.updated || record.created).toLocaleDateString('de-DE') : '—')}</td><td><button onclick="printRecord('${record.id}')">Öffnen / PDF</button> <button onclick="downloadResource('${record.id}')">Herunterladen</button></td></tr>`
-  ).join('') || '<tr><td colspan="5" class="muted">Noch keine Dokumente von Tier 3 öffentlich freigegeben.</td></tr>'}</tbody></table></div>`;
+  ).join('') || '<tr><td colspan="5" class="muted">Noch keine Dokumente von Tier 3 Managern öffentlich freigegeben.</td></tr>'}</tbody></table></div>`;
 }
 
 function quickLayout(id) {
@@ -905,7 +1057,7 @@ function selectQuickLayout(id) {
 function previewQuickLayout(id) {
   const layout = quickLayout(id);
   if (!layout) return;
-  $('modal').innerHTML = `<style>${quickDocumentCss()}.layout-preview-page{background:#e9edf3;padding:20px}.layout-preview-page .quick-document{transform-origin:top center;max-width:680px}</style><div class="top"><div><h2>Layoutvorschau</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="layout-preview-page"><article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1>Beispiel: ${esc(layout.name)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>Beispielorganisation</div><div><span>Referenz</span>ZFC-2026-001</div><div><span>Datum</span>${esc(today())}</div><div><span>Erstellt von</span>Tier 3</div></div><div class="qd-content">Hier erscheint der Dokumentinhalt im gewählten professionellen Layout. Abschnitte, Text und Freigabe werden beim Erstellen automatisch eingesetzt.</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>Vorschau</span><span>${esc(layout.name)}</span></footer></article></div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="chooseQuickLayoutFromPreview('${layout.id}')">Dieses Layout verwenden</button></div>`;
+  $('modal').innerHTML = `<style>${quickDocumentCss()}.layout-preview-page{background:#e9edf3;padding:20px}.layout-preview-page .quick-document{transform-origin:top center;max-width:680px}</style><div class="top"><div><h2>Layoutvorschau</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="layout-preview-page"><article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1>Beispiel: ${esc(layout.name)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>Beispielorganisation</div><div><span>Referenz</span>ZFC-2026-001</div><div><span>Datum</span>${esc(today())}</div><div><span>Erstellt von</span>Tier 3 Manager</div></div><div class="qd-content">Hier erscheint der Dokumentinhalt im gewählten professionellen Layout. Abschnitte, Text und Freigabe werden beim Erstellen automatisch eingesetzt.</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>Vorschau</span><span>${esc(layout.name)}</span></footer></article></div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="chooseQuickLayoutFromPreview('${layout.id}')">Dieses Layout verwenden</button></div>`;
   $('modal').showModal();
 }
 
@@ -964,12 +1116,12 @@ function tier2Portal() {
   const processes = publicResources('processes');
   if (tier2Page === 'knowledgebase') return processKnowledgebasePage();
   if (tier2Page === 'guidelines') {
-    return heading('Richtlinienbibliothek', 'Aktuelle, von Tier 3 freigegebene Richtlinien')
+    return heading('Richtlinienbibliothek', 'Aktuelle, von Tier-3-Managern freigegebene Richtlinien')
       + tier2Notice()
-      + `<div class="panel"><h2>Richtlinien und Vorgaben <span class="tag">${guidelines.length}</span></h2><p class="muted">Diese Liste aktualisiert sich mit den Richtlinien, die Tier 3 als „Öffentlich“ kennzeichnet und freigibt.</p>${publicResourceTable(guidelines)}</div>`;
+      + `<div class="panel"><h2>Richtlinien und Vorgaben <span class="tag">${guidelines.length}</span></h2><p class="muted">Diese Liste aktualisiert sich mit den Richtlinien, die Tier-3-Manager als „Öffentlich“ kennzeichnen und freigeben.</p>${publicResourceTable(guidelines)}</div>`;
   }
   if (tier2Page === 'documents') {
-    return heading('Dokumentenbibliothek', 'Live-Liste der durch Tier 3 veröffentlichten Dokumente')
+    return heading('Dokumentenbibliothek', 'Live-Liste der durch Tier-3-Manager veröffentlichten Dokumente')
       + tier2Notice()
       + `<div class="panel"><h2>Freigegebene Dokumente <span class="tag">${documents.length}</span></h2><p class="muted">Neueste Aktualisierungen stehen zuerst. Suche, öffne oder lade eine freigegebene Version herunter.</p>${tier2DocumentList()}</div>`;
   }
@@ -982,7 +1134,7 @@ function tier2Portal() {
   if (tier2Page === 'forms') {
     return heading('Formulare & Einreichungen', 'Schnellzugriff für Dokumente, Anträge und Meldungen')
       + tier2Notice()
-      + `<div class="panel"><h2>Prozessformulare</h2><p>Formulare, die Tier 3 einem Prozess zugeordnet hat, findest du unter „Prozesse ausführen“. Mehrstufige Formulare lassen sich dort Schritt für Schritt ausfüllen.</p><button class="primary" onclick="go('portal-processes')">Zu den Prozessformularen</button></div>`
+      + `<div class="panel"><h2>Prozessformulare</h2><p>Formulare, die Tier-3-Manager einem Prozess zugeordnet haben, findest du unter „Prozesse ausführen“. Mehrstufige Formulare lassen sich dort Schritt für Schritt ausfüllen.</p><button class="primary" onclick="go('portal-processes')">Zu den Prozessformularen</button></div>`
       + `<div class="grid"><div class="panel"><h2>Sofortdokument</h2><p>Erstelle ein formatiertes Dokument und öffne sofort die PDF-Vorschau – unabhängig von einer Prüfung.</p><button class="primary" onclick="go('portal-quickdocs')">Sofortdokument erstellen</button></div><div class="panel"><h2>Antrag stellen</h2><p>Ein allgemeiner Antrag wird an Tier 3 zur weiteren Bearbeitung übermittelt.</p><button class="primary" onclick="edit(null,'applications')">Antragsformular öffnen</button></div><div class="panel"><h2>Meldung einreichen</h2><p>Erstelle eine Meldung oder ein Verfahren für Tier 3.</p><button class="primary" onclick="edit(null,'cases')">Meldeformular öffnen</button></div><div class="panel"><h2>Dokument zur Prüfung</h2><p>Reiche ein Dokument zur offiziellen Prüfung durch Tier 3 ein.</p><button class="primary" onclick="edit(null,'documents')">Dokument einsenden</button></div></div>`;
   }
   return heading('Tier 2 Portal', 'Dein Zugang zu Richtlinien, Dokumenten und Prozessen')
