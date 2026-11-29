@@ -342,7 +342,7 @@
     }
     localMode = false;
     document.getElementById('supabaseLoginButton')?.remove();
-    showMotion('welcome', 1450);
+    showMotion('welcome', 1900);
     setStatus('Profil wird geladen …');
     const { data, error } = await supabase.from('profiles').select('id,email,display_name,role').eq('id', session.user.id).single();
     if (error || !data) {
@@ -459,7 +459,7 @@
   document.head.appendChild(neonStyles);
   document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
   $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';
-  showMotion('opening', 1550);
+  showMotion('opening', 2200);
 
   loadSupabaseSdk().then(() => {
     supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
