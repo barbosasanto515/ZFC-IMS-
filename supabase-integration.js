@@ -8,6 +8,7 @@
   const originalEdit = window.edit;
   const originalSave = window.save;
   const originalPrint = window.print.bind(window);
+  const originalPrintRecord = window.printRecord;
   let supabase;
   let session;
   let profile;
@@ -155,17 +156,18 @@
   async function fetchRemoteRecords() {
     const { data, error } = await supabase
       .from('app_records')
-      .select('id,payload,created_by')
+      .select('id,payload,created_by,assigned_to')
       .order('id');
     if (error) throw error;
     return data || [];
   }
 
   function applyRemoteRecords(rows) {
-    db.records = rows.filter(row => row.payload.module !== 'quickdocs').map(row => row.payload);
-    db.quickdocs = rows.filter(row => row.payload.module === 'quickdocs').map(row => row.payload);
+    const records = rows.map(row => ({ ...row.payload, assignedTo: row.assigned_to || null }));
+    db.records = records.filter(record => record.module !== 'quickdocs');
+    db.quickdocs = records.filter(record => record.module === 'quickdocs');
     ownedRecordIds = new Set(rows.filter(row => row.created_by === session.user.id).map(row => row.id));
-    lastSynced = new Map(rows.map(row => [row.id, serialized(row.payload)]));
+    lastSynced = new Map(records.map(record => [record.id, serialized(record)]));
     updateLocalCache();
   }
 
@@ -173,7 +175,7 @@
     let rows = await fetchRemoteRecords();
     const local = localRecords();
     if (allowLocalBootstrap && isManager() && rows.length === 0 && local.length) {
-      const { error } = await supabase.from('app_records').insert(local.map(record => ({ id: record.id, payload: record })));
+      const { error } = await supabase.from('app_records').insert(local.map(record => ({ id: record.id, payload: record, assigned_to: record.assignedTo || null })));
       if (error) throw error;
       rows = await fetchRemoteRecords();
     }
@@ -185,7 +187,9 @@
     try {
       await loadRemoteRecords(false);
       if (current === 'user-management') await renderUsers();
-      else originalRender();
+      else if (current === 'work-assignments') await managerAssignmentPage();
+      else if (current === 'assigned-work') await assignedWorkPage();
+      else window.render();
     } catch (error) {
       setStatus('Synchronisierung fehlgeschlagen');
       console.error('Supabase-Realtime-Sync:', error.message);
@@ -246,7 +250,7 @@
       });
       if (changed.length) {
         const { error } = await supabase.from('app_records').upsert(
-          changed.map(record => ({ id: record.id, payload: record })),
+          changed.map(record => ({ id: record.id, payload: record, assigned_to: record.assignedTo || null })),
           { onConflict: 'id' }
         );
         if (error) throw error;
@@ -286,6 +290,171 @@
 
   function roleTitle(role) {
     return ({ tier2: 'Tier 2 · Mitarbeitende', tier3: 'Tier 3 · Fachbereich', tier3_manager: 'Tier 3 Manager · Leitung' })[role] || 'Unbekannte Rolle';
+  }
+
+  async function uploadSubmissionPdf(recordId, file) {
+    if (!session || !profile) throw new Error('Melde dich für einen sicheren PDF-Upload an.');
+    if (!file || file.type !== 'application/pdf' || file.size > 15 * 1024 * 1024) {
+      throw new Error('Bitte eine PDF-Datei bis maximal 15 MB auswählen.');
+    }
+    const record = db.records.find(item => item.id === recordId);
+    if (!record) throw new Error('Der Vorgang wurde nicht gefunden.');
+    const fileName = file.name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'eingereicht.pdf';
+    const path = `${recordId}/${session.user.id}/${crypto.randomUUID()}-${fileName}`;
+    const { data: existingRow, error: lookupError } = await supabase
+      .from('app_records')
+      .select('id')
+      .eq('id', record.id)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    const rowWrite = existingRow
+      ? supabase.from('app_records').update({ payload: record, assigned_to: record.assignedTo || null }).eq('id', record.id)
+      : supabase.from('app_records').insert({ id: record.id, payload: record, assigned_to: record.assignedTo || null });
+    const { error: rowError } = await rowWrite;
+    if (rowError) throw rowError;
+    const { error: uploadError } = await supabase.storage.from('review-pdfs').upload(path, file, {
+      contentType: 'application/pdf',
+      upsert: false
+    });
+    if (uploadError) throw uploadError;
+    record.attachments = [...(record.attachments || []), {
+      bucket: 'review-pdfs',
+      path,
+      name: file.name,
+      size: file.size,
+      uploadedAt: new Date().toISOString()
+    }];
+    window.save(`PDF angehängt: ${record.id}`);
+    return record.attachments[record.attachments.length - 1];
+  }
+
+  async function openSubmissionPdf(recordId, attachmentIndex) {
+    const record = db.records.find(item => item.id === recordId);
+    const attachment = record?.attachments?.[attachmentIndex];
+    if (!attachment) return toast('PDF-Anhang nicht gefunden.');
+    const pdfWindow = window.open('about:blank', '_blank');
+    if (!pdfWindow) return toast('Der Browser hat das PDF-Fenster blockiert. Erlaube Pop-ups für diese Seite.');
+    const { data, error } = await supabase.storage.from(attachment.bucket || 'review-pdfs').createSignedUrl(attachment.path, 60);
+    if (error) {
+      pdfWindow.close();
+      return toast(`PDF konnte nicht geöffnet werden: ${error.message}`);
+    }
+    pdfWindow.opener = null;
+    pdfWindow.location = data.signedUrl;
+  }
+
+  function printProfessionalRecord(recordId) {
+    const record = db.records.find(item => item.id === recordId);
+    if (!record) return;
+    const moduleLabel = ({ applications: 'Antrag', cases: 'Meldung / Verfahren', documents: 'Dokument zur Prüfung' })[record.module];
+    if (!moduleLabel) return originalPrintRecord(recordId);
+    const field = (label, value) => value ? `<div class="pdf-field"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
+    const section = (title, value) => value ? `<section class="pdf-section"><h2>${esc(title)}</h2><p>${esc(value)}</p></section>` : '';
+    const attachments = record.attachments?.length
+      ? `<section class="pdf-section"><h2>Anlagen</h2><ol class="pdf-attachments">${record.attachments.map(item => `<li><strong>${esc(item.name)}</strong><span>PDF · ${(item.size / 1024 / 1024).toFixed(2)} MB</span></li>`).join('')}</ol><p class="pdf-note">Die Originaldateien sind sicher im Vorgang hinterlegt und werden separat mitgeliefert.</p></section>`
+      : '';
+    let details = '';
+    if (record.module === 'applications') {
+      details = section('Antragsgegenstand', record.notes)
+        + section('Entscheidung und Begründung', record.decision)
+        + section('Ergänzende Angaben', record.content);
+    } else if (record.module === 'cases') {
+      details = section('Sachverhalt', record.notes)
+        + section('Beteiligte', record.parties)
+        + section('Stellungnahme', record.statement)
+        + section('Nachweise und Beweismittel', record.evidence)
+        + section('Prüfung und Analyse', record.analysis)
+        + section('Entscheidung', record.decision);
+    } else {
+      details = section('Prüfauftrag', record.notes)
+        + section('Dokumenteninhalt', record.content)
+        + section('Entscheidung / Rückmeldung', record.decision)
+        + attachments;
+    }
+    const profileName = profile?.display_name || profile?.email || db.profile;
+    $('printsheet').innerHTML = `<style>.printsheet{font:10.5pt/1.55 Arial,sans-serif;color:#17263a;white-space:normal}.pdf-sheet{max-width:180mm;margin:0 auto;padding:8mm 4mm}.pdf-head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #163b53;padding-bottom:14px}.pdf-brand{font-size:17pt;font-weight:800;letter-spacing:1px;color:#163b53}.pdf-brand span{display:block;font-size:7.5pt;font-weight:500;letter-spacing:1.2px;color:#568589;margin-top:3px}.pdf-kicker{font-size:8pt;letter-spacing:1px;text-transform:uppercase;color:#4b6c75;text-align:right}.pdf-title{font-size:22pt;line-height:1.2;margin:25px 0 5px;color:#142f40}.pdf-subtitle{color:#5d7180;margin:0 0 18px}.pdf-meta{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border:1px solid #d5e0e4;background:#f4f8f8;margin:18px 0 24px}.pdf-field{padding:10px 12px;border-right:1px solid #d5e0e4;border-bottom:1px solid #d5e0e4;min-height:54px}.pdf-field dt{font-size:7.5pt;text-transform:uppercase;color:#607981;margin-bottom:4px}.pdf-field dd{margin:0;font-weight:700;overflow-wrap:anywhere}.pdf-section{margin:20px 0;break-inside:avoid}.pdf-section h2{font-size:11pt;text-transform:uppercase;letter-spacing:.5px;color:#24565d;border-bottom:1px solid #b8d4d1;padding-bottom:6px;margin:0 0 8px}.pdf-section p{white-space:pre-wrap;margin:0;min-height:14px}.pdf-attachments{padding-left:20px}.pdf-attachments li{padding:5px 0}.pdf-attachments li span{display:block;color:#637986;font-size:9pt}.pdf-note{font-size:8.5pt;color:#667b84;margin-top:10px!important}.pdf-footer{border-top:1px solid #d5e0e4;padding-top:10px;margin-top:35px;font-size:8pt;color:#657b84;display:flex;justify-content:space-between}.pdf-signatures{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:48px}.pdf-signatures div{border-top:1px solid #8299a0;padding-top:7px;font-size:8.5pt;color:#5a7078}@media print{@page{size:A4;margin:16mm}.printsheet{display:block!important}.pdf-section{break-inside:avoid}}@media(max-width:600px){.pdf-meta{grid-template-columns:1fr 1fr}.pdf-field{min-height:48px}}</style><article class="pdf-sheet"><header class="pdf-head"><div class="pdf-brand">ZFC | IMS<span>ZENITH FORMULA CHAMPIONSHIP</span></div><div class="pdf-kicker">${esc(moduleLabel)}<br>Offizielle Einreichung</div></header><h1 class="pdf-title">${esc(record.title)}</h1><p class="pdf-subtitle">${esc(record.type)} · ${esc(record.id)}</p><dl class="pdf-meta">${field('Status', record.status)}${field('Vertraulichkeit', record.confidentiality || 'Intern')}${field('Eingereicht von', record.submittedBy || record.owner || profileName)}${field('Zuständig', record.assigneeName || record.owner || 'Noch nicht zugewiesen')}${field('Eingangsdatum', record.created ? new Date(record.created).toLocaleDateString('de-DE') : '—')}${field('Frist', record.due || 'Keine Frist')}</dl>${section('Referenzen', record.reference || record.processName)}${details}<div class="pdf-signatures"><div>Prüfung / Entscheid</div><div>Datum / Freigabe</div></div><footer class="pdf-footer"><span>ZFC | IMS · ${esc(record.id)}</span><span>Erstellt am ${esc(new Date().toLocaleDateString('de-DE'))}</span></footer></article>`;
+    window.print();
+  }
+
+  function attachmentsMarkup(record) {
+    if (!record.attachments?.length) return '<span class="muted">Keine PDF-Anhänge</span>';
+    return record.attachments.map((attachment, index) => `<button type="button" onclick="openSubmissionPdf('${record.id}',${index})">PDF öffnen · ${esc(attachment.name)}</button>`).join(' ');
+  }
+
+  async function managerAssignmentPage() {
+    if (!isManager()) return heading('Kein Zugriff', 'Zuweisungen sind Tier-3-Managern vorbehalten.');
+    const { data: workers, error } = await supabase.from('profiles').select('id,email,display_name').eq('role', 'tier3').order('display_name');
+    if (error) return heading('Zuweisungen', 'Mitarbeiter konnten nicht geladen werden.') + `<div class="notice">${esc(error.message)}</div>`;
+    const items = db.records.filter(record => ['applications', 'cases', 'documents'].includes(record.module) && record.status !== 'Archiviert');
+    $('app').innerHTML = heading('Vorgänge zuweisen', 'Arbeitsaufträge an Tier-3-Mitarbeitende geben und Ergebnisse zurückholen.')
+      + '<div class="notice">Nur Tier-3-Manager können zuweisen. Zugewiesene Mitarbeitende sehen den Vorgang samt PDF-Anhängen in „Meine Vorgänge“. Nach der Bearbeitung können sie ihn zur Prüfung zurückgeben; du kannst ihn anschließend zur Abschlussbearbeitung zurückgeben.</div>'
+      + `<div class="panel"><div class="toolbar"><div><h2>Vorgänge und Dokumente</h2><p class="muted">${items.length} aktive Datensätze · ${workers.length} Tier-3-Mitarbeitende</p></div></div><div class="tablewrap"><table><thead><tr><th>Vorgang</th><th>Status</th><th>Zuständig</th><th>Anhänge</th><th>Zuweisen / steuern</th></tr></thead><tbody>${items.map(record => `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.module)} · ${esc(record.id)}</span></td><td>${esc(record.status)}</td><td>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</td><td>${attachmentsMarkup(record)}</td><td><div class="assignment-actions"><select id="assign-${esc(record.id)}" aria-label="Mitarbeiter für ${esc(record.title)}"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${worker.id}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)}</option>`).join('')}</select><button class="primary" onclick="assignWorkRecord('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button onclick="returnForCompletion('${record.id}')">Zur Abschlussbearbeitung zurückgeben</button><button class="danger" onclick="releaseWorkRecord('${record.id}')">Zuweisung lösen</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Keine aktiven Vorgänge vorhanden.</td></tr>'}</tbody></table></div></div>`;
+  }
+
+  async function assignedWorkPage() {
+    if (!session || profile?.role !== 'tier3') return heading('Meine Vorgänge', 'Diese Arbeitsliste ist Tier-3-Mitarbeitenden vorbehalten.');
+    const items = db.records.filter(record => record.assignedTo === session.user.id && ['In Bearbeitung', 'Zurückgegeben'].includes(record.status));
+    $('app').innerHTML = heading('Meine Vorgänge', 'Zugewiesene Dokumente und Arbeitsaufträge')
+      + '<div class="notice">Hier findest du dir zugewiesene Dokumente und Vorgänge. Nach deiner Bearbeitung kannst du sie an den Tier-3-Manager zurückgeben. Eine zur Abschlussbearbeitung freigegebene Entscheidung kannst du selbst abschließen.</div>'
+      + `<div class="panel"><div class="tablewrap"><table><thead><tr><th>Vorgang</th><th>Status</th><th>Frist</th><th>PDF-Anhänge</th><th>Aktionen</th></tr></thead><tbody>${items.map(record => `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.module)} · ${esc(record.id)}</span><p>${esc(record.decision || record.notes || '')}</p></td><td>${esc(record.status)}</td><td>${esc(record.due || '—')}</td><td>${attachmentsMarkup(record)}</td><td><div class="assignment-actions"><button onclick="edit('${record.id}')">Öffnen / bearbeiten</button>${record.status === 'Zurückgegeben' ? `<button class="primary" onclick="completeAssignedRecord('${record.id}')">Vorgang abschließen</button>` : `<button class="primary" onclick="returnAssignedRecord('${record.id}')">Zur Prüfung zurückgeben</button>`}</div></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Aktuell sind dir keine offenen Vorgänge zugewiesen.</td></tr>'}</tbody></table></div></div>`;
+  }
+
+  async function updateAssignment(recordId, changes, action) {
+    if (!isManager()) return toast('Nur Tier-3-Manager dürfen Zuweisungen steuern.');
+    const record = db.records.find(item => item.id === recordId);
+    if (!record) return;
+    Object.assign(record, changes, { updated: new Date().toISOString() });
+    const { error } = await supabase.from('app_records').update({
+      payload: record,
+      assigned_to: record.assignedTo || null
+    }).eq('id', record.id);
+    if (error) {
+      toast(`Änderung fehlgeschlagen: ${error.message}`);
+      await loadRemoteRecords(false);
+      await managerAssignmentPage();
+      return;
+    }
+    lastSynced.set(record.id, serialized(record));
+    ownedRecordIds.add(record.id);
+    originalSave(action);
+    await managerAssignmentPage();
+    toast('Vorgang aktualisiert.');
+  }
+
+  async function assignWorkRecord(recordId) {
+    const workerId = document.getElementById(`assign-${recordId}`)?.value;
+    if (!workerId) return toast('Bitte zuerst einen Tier-3-Mitarbeiter auswählen.');
+    const { data: worker, error } = await supabase.from('profiles').select('id,email,display_name').eq('id', workerId).eq('role', 'tier3').single();
+    if (error || !worker) return toast('Der ausgewählte Tier-3-Mitarbeiter ist nicht verfügbar.');
+    await updateAssignment(recordId, {
+      assignedTo: worker.id,
+      assigneeName: worker.display_name || worker.email,
+      owner: worker.display_name || worker.email,
+      status: 'In Bearbeitung'
+    }, `Zugewiesen an ${worker.display_name || worker.email}: ${recordId}`);
+  }
+
+  async function returnForCompletion(recordId) {
+    const record = db.records.find(item => item.id === recordId);
+    if (!record?.assignedTo) return;
+    await updateAssignment(recordId, { status: 'Zurückgegeben' }, `Zur Abschlussbearbeitung zurückgegeben: ${recordId}`);
+  }
+
+  async function releaseWorkRecord(recordId) {
+    await updateAssignment(recordId, { assignedTo: null, assigneeName: '', status: 'In Prüfung' }, `Zuweisung gelöst: ${recordId}`);
+  }
+
+  async function updateAssignedRecord(recordId, status) {
+    if (!session || profile?.role !== 'tier3') return;
+    const record = db.records.find(item => item.id === recordId && item.assignedTo === session.user.id);
+    if (!record) return toast('Der Vorgang ist dir nicht zugewiesen.');
+    record.status = status;
+    record.updated = new Date().toISOString();
+    const { error } = await supabase.from('app_records').update({ payload: record, assigned_to: session.user.id }).eq('id', record.id);
+    if (error) return toast(`Status konnte nicht gespeichert werden: ${error.message}`);
+    lastSynced.set(record.id, serialized(record));
+    originalSave(`Status geändert: ${record.id} · ${status}`);
+    await assignedWorkPage();
   }
 
   async function renderUsers() {
@@ -380,7 +549,7 @@
       toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
       return;
     }
-    if (session && record && !isManager() && !ownedRecordIds.has(record.id)) {
+    if (session && record && !isManager() && !ownedRecordIds.has(record.id) && record.assignedTo !== session.user.id) {
       toast('Du kannst nur eigene Vorgänge bearbeiten.');
       return;
     }
@@ -388,6 +557,16 @@
   };
 
   window.isRemoteRecordOwner = id => ownedRecordIds.has(id);
+  window.isRemoteAssignedRecord = id => db.records.find(record => record.id === id)?.assignedTo === session?.user.id;
+  window.isSupabaseAuthenticated = () => Boolean(session);
+  window.uploadSubmissionPdf = uploadSubmissionPdf;
+  window.openSubmissionPdf = openSubmissionPdf;
+  window.printRecord = printProfessionalRecord;
+  window.assignWorkRecord = assignWorkRecord;
+  window.returnForCompletion = returnForCompletion;
+  window.releaseWorkRecord = releaseWorkRecord;
+  window.returnAssignedRecord = recordId => updateAssignedRecord(recordId, 'In Prüfung');
+  window.completeAssignedRecord = recordId => updateAssignedRecord(recordId, 'Abgeschlossen');
 
   window.print = () => {
     const printSheet = $('printsheet');
@@ -431,6 +610,14 @@
       renderUsers();
       return;
     }
+    if (current === 'work-assignments') {
+      managerAssignmentPage();
+      return;
+    }
+    if (current === 'assigned-work') {
+      assignedWorkPage();
+      return;
+    }
     originalRender();
     if (current === 'system') {
       const profilePanel = $('app').querySelector('.panel');
@@ -455,7 +642,7 @@
   styles.textContent = '#rolePicker{display:inline-flex;align-items:center;width:auto;min-height:38px;padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-size:12px;font-weight:700;white-space:nowrap}#supabaseStatus{font-size:12px;color:var(--muted);white-space:nowrap}#supabaseStatus[data-connected="true"]{color:#26734d}.auth-shell{min-height:calc(100vh - 80px);display:grid;place-items:center;padding:24px}.auth-panel{width:min(100%,460px);padding:30px}.auth-panel h1{margin-bottom:8px}.auth-panel label{display:block;margin:18px 0}.auth-panel button{width:100%}.auth-panel .auth-local-button{margin-top:10px}.auth-kicker{font-size:12px;font-weight:800;letter-spacing:1px;color:var(--accent)}.auth-error{color:#9a342f}#supabaseLogout,#supabaseLoginButton{white-space:nowrap}@media(max-width:700px){#supabaseStatus{display:none}.auth-shell{min-height:calc(100vh - 60px)}.auth-panel{padding:22px}}';
   document.head.appendChild(styles);
   const neonStyles = document.createElement('style');
-  neonStyles.textContent = `:root{--neon-cyan:#50f2e8;--neon-blue:#54a9ff;--neon-pink:#ff54c8}.panel{border-color:color-mix(in srgb,var(--line) 78%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.035)}.panel:hover{border-color:color-mix(in srgb,var(--line) 42%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 28%,transparent),0 0 18px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.06)}header{box-shadow:0 1px 0 color-mix(in srgb,var(--neon-cyan) 28%,var(--line)),0 5px 22px rgba(14,32,55,.045)}.brand{text-shadow:0 0 14px color-mix(in srgb,var(--neon-cyan) 50%,transparent)}nav button.active{box-shadow:inset 3px 0 var(--neon-cyan),0 0 16px color-mix(in srgb,var(--neon-cyan) 12%,transparent)}button.primary{box-shadow:0 0 14px color-mix(in srgb,var(--accent) 23%,transparent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--neon-cyan);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--neon-cyan) 24%,transparent)}#rolePicker{border-color:color-mix(in srgb,var(--neon-cyan) 46%,var(--line));box-shadow:0 0 12px color-mix(in srgb,var(--neon-cyan) 17%,transparent)}.auth-panel{border-color:color-mix(in srgb,var(--neon-cyan) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 20%,transparent),0 0 32px color-mix(in srgb,var(--neon-blue) 15%,transparent),0 18px 50px rgba(14,32,55,.12)}.zfc-motion{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,rgba(18,39,62,.97),rgba(7,15,27,.99) 72%);color:#effcff;opacity:1;transition:opacity .22s ease}.zfc-motion::before{content:'';position:absolute;inset:0;background:linear-gradient(rgba(80,242,232,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(80,242,232,.035) 1px,transparent 1px);background-size:38px 38px;mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);pointer-events:none}.zfc-motion::after{content:'';position:absolute;inset:18px;border:1px solid rgba(80,242,232,.22);box-shadow:inset 0 0 28px rgba(80,242,232,.04),0 0 24px rgba(80,242,232,.08);pointer-events:none}.zfc-motion.is-leaving{opacity:0}.motion-core{position:relative;z-index:1;display:grid;justify-items:center;gap:24px;animation:motion-arrive .55s cubic-bezier(.2,.8,.2,1) both}.motion-mark{position:relative;width:142px;aspect-ratio:1;display:grid;place-items:center}.motion-ring{position:absolute;inset:8px;border:1px solid transparent;border-radius:50%;background:conic-gradient(from 25deg,transparent 0 18%,var(--neon-cyan) 24%,transparent 34% 55%,var(--neon-blue) 62%,transparent 71% 100%) border-box;mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);mask-composite:exclude;filter:drop-shadow(0 0 7px rgba(80,242,232,.7));animation:ring-turn 2.8s linear infinite}.motion-ring-b{inset:19px;border-width:2px;background:conic-gradient(from 200deg,transparent 0 34%,var(--neon-pink) 43%,transparent 52% 81%,var(--neon-cyan) 91%,transparent 100%);animation-duration:3.6s;animation-direction:reverse;opacity:.82}.motion-ring-c{inset:31px;border-style:dashed;border-color:rgba(80,242,232,.34);animation:ring-turn 12s linear infinite;opacity:.72}.motion-wordmark{display:flex;align-items:baseline;gap:5px;text-shadow:0 0 17px rgba(80,242,232,.72)}.motion-wordmark strong{font-size:30px;letter-spacing:2px}.motion-wordmark small{font-size:10px;color:var(--neon-cyan);font-weight:800}.motion-copy{display:grid;gap:7px;text-align:center}.motion-copy strong{font-size:17px;letter-spacing:1px}.motion-copy span{color:rgba(217,243,250,.66);font-size:9px;letter-spacing:1.5px}.motion-progress{width:170px;height:2px;overflow:hidden;background:rgba(80,242,232,.16)}.motion-progress span{display:block;width:42%;height:100%;background:linear-gradient(90deg,var(--neon-blue),var(--neon-cyan),var(--neon-pink));box-shadow:0 0 12px var(--neon-cyan);animation:progress-sweep 1.1s ease-in-out infinite alternate}@keyframes ring-turn{to{transform:rotate(360deg)}}@keyframes progress-sweep{from{transform:translateX(-20%)}to{transform:translateX(160%)}}@keyframes motion-arrive{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}@media(prefers-reduced-motion:reduce){.motion-ring,.motion-progress span,.motion-core{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}@media(max-width:600px){.motion-mark{width:120px}.motion-copy span{max-width:250px;line-height:1.5}.zfc-motion::after{inset:10px}}`;
+  neonStyles.textContent = `:root{--neon-cyan:#50f2e8;--neon-blue:#54a9ff;--neon-pink:#ff54c8}.panel{border-color:color-mix(in srgb,var(--line) 78%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.035)}.panel:hover{border-color:color-mix(in srgb,var(--line) 42%,var(--neon-cyan));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 28%,transparent),0 0 18px color-mix(in srgb,var(--neon-cyan) 12%,transparent),0 8px 24px rgba(14,32,55,.06)}header{box-shadow:0 1px 0 color-mix(in srgb,var(--neon-cyan) 28%,var(--line)),0 5px 22px rgba(14,32,55,.045)}.brand{text-shadow:0 0 14px color-mix(in srgb,var(--neon-cyan) 50%,transparent)}nav button.active{box-shadow:inset 3px 0 var(--neon-cyan),0 0 16px color-mix(in srgb,var(--neon-cyan) 12%,transparent)}button.primary{box-shadow:0 0 14px color-mix(in srgb,var(--accent) 23%,transparent)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--neon-cyan);outline-offset:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--neon-cyan) 24%,transparent)}#rolePicker{border-color:color-mix(in srgb,var(--neon-cyan) 46%,var(--line));box-shadow:0 0 12px color-mix(in srgb,var(--neon-cyan) 17%,transparent)}.auth-panel{border-color:color-mix(in srgb,var(--neon-cyan) 55%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--neon-cyan) 20%,transparent),0 0 32px color-mix(in srgb,var(--neon-blue) 15%,transparent),0 18px 50px rgba(14,32,55,.12)}.submission-intro{display:grid;gap:3px;padding:14px 16px;border-color:rgba(80,242,232,.45);box-shadow:inset 3px 0 var(--neon-cyan),0 0 18px rgba(80,242,232,.08)}.submission-intro span{color:var(--muted)}.assignment-actions{display:grid;grid-template-columns:minmax(150px,1fr) auto;gap:6px;min-width:220px}.assignment-actions button{white-space:nowrap}.attachment-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.zfc-motion{position:fixed;inset:0;z-index:20;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at center,rgba(18,39,62,.97),rgba(7,15,27,.99) 72%);color:#effcff;opacity:1;transition:opacity .22s ease}.zfc-motion::before{content:'';position:absolute;inset:0;background:linear-gradient(rgba(80,242,232,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(80,242,232,.035) 1px,transparent 1px);background-size:38px 38px;mask-image:linear-gradient(transparent,#000 22%,#000 78%,transparent);pointer-events:none}.zfc-motion::after{content:'';position:absolute;inset:18px;border:1px solid rgba(80,242,232,.22);box-shadow:inset 0 0 28px rgba(80,242,232,.04),0 0 24px rgba(80,242,232,.08);pointer-events:none}.zfc-motion.is-leaving{opacity:0}.motion-core{position:relative;z-index:1;display:grid;justify-items:center;gap:24px;animation:motion-arrive .55s cubic-bezier(.2,.8,.2,1) both}.motion-mark{position:relative;width:142px;aspect-ratio:1;display:grid;place-items:center}.motion-ring{position:absolute;inset:8px;border:1px solid transparent;border-radius:50%;background:conic-gradient(from 25deg,transparent 0 18%,var(--neon-cyan) 24%,transparent 34% 55%,var(--neon-blue) 62%,transparent 71% 100%) border-box;mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);mask-composite:exclude;filter:drop-shadow(0 0 7px rgba(80,242,232,.7));animation:ring-turn 2.8s linear infinite}.motion-ring-b{inset:19px;border-width:2px;background:conic-gradient(from 200deg,transparent 0 34%,var(--neon-pink) 43%,transparent 52% 81%,var(--neon-cyan) 91%,transparent 100%);animation-duration:3.6s;animation-direction:reverse;opacity:.82}.motion-ring-c{inset:31px;border-style:dashed;border-color:rgba(80,242,232,.34);animation:ring-turn 12s linear infinite;opacity:.72}.motion-wordmark{display:flex;align-items:baseline;gap:5px;text-shadow:0 0 17px rgba(80,242,232,.72)}.motion-wordmark strong{font-size:30px;letter-spacing:2px}.motion-wordmark small{font-size:10px;color:var(--neon-cyan);font-weight:800}.motion-copy{display:grid;gap:7px;text-align:center}.motion-copy strong{font-size:17px;letter-spacing:1px}.motion-copy span{color:rgba(217,243,250,.66);font-size:9px;letter-spacing:1.5px}.motion-progress{width:170px;height:2px;overflow:hidden;background:rgba(80,242,232,.16)}.motion-progress span{display:block;width:42%;height:100%;background:linear-gradient(90deg,var(--neon-blue),var(--neon-cyan),var(--neon-pink));box-shadow:0 0 12px var(--neon-cyan);animation:progress-sweep 1.1s ease-in-out infinite alternate}@keyframes ring-turn{to{transform:rotate(360deg)}}@keyframes progress-sweep{from{transform:translateX(-20%)}to{transform:translateX(160%)}}@keyframes motion-arrive{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}@media(prefers-reduced-motion:reduce){.motion-ring,.motion-progress span,.motion-core{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}@media(max-width:600px){.motion-mark{width:120px}.motion-copy span{max-width:250px;line-height:1.5}.zfc-motion::after{inset:10px}.assignment-actions{grid-template-columns:1fr}.assignment-actions button{white-space:normal}}`;
   document.head.appendChild(neonStyles);
   document.querySelector('#side > p').textContent = 'SUPABASE REALTIME · V1.0';
   $('app').innerHTML = '<section class="auth-shell"><div class="panel auth-panel">Supabase wird verbunden …</div></section>';

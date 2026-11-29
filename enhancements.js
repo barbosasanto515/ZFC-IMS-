@@ -14,6 +14,8 @@ let createProcessFormAfterSave = false;
 let selectedQuickLayout = '';
 let processWorkspaceTab = 'overview';
 
+if (!states.includes('Zurückgegeben')) states.splice(states.indexOf('Genehmigt'), 0, 'Zurückgegeben');
+
 const quickLayouts = [
   { id: 'official-letter', name: 'Offizielles Anschreiben', description: 'Briefkopf, Empfängerfeld, Betreff und Unterschrift.', kind: 'letter', accent: '#18365d' },
   { id: 'application', name: 'Antrag & Gesuch', description: 'Strukturierter Antrag mit Referenz und Entscheidungsfeld.', kind: 'application', accent: '#235b8e' },
@@ -43,7 +45,8 @@ groups.find(group => group[0] === 'Administration')?.[1].push(['quickdocs', 'Sof
 groups.find(group => group[0] === 'Administration')?.[1].push(['user-management', 'Benutzer & Rollen']);
 groups.find(group => group[0] === 'Governance & Compliance')?.[1].push(
   ['process-workspace', 'Prozessmanagement'],
-  ['process-knowledgebase', 'Prozess Knowledgebase']
+  ['process-knowledgebase', 'Prozess Knowledgebase'],
+  ['work-assignments', 'Vorgänge zuweisen']
 );
 
 function tier2() {
@@ -96,7 +99,8 @@ function enhancedNav() {
       ['applications', 'Anträge'],
       ['cases', 'Meldungen'],
       ['documents', 'Dokumente'],
-      ['quickdocs', 'Sofortdokumente']
+      ['quickdocs', 'Sofortdokumente'],
+      ['assigned-work', 'Meine Vorgänge']
     ];
     $('nav').innerHTML = `<details open><summary>Tier 3 Bereich</summary>${pages.map(([id, name]) =>
       `<button class="${id === current ? 'active' : ''}" onclick="go('${id}')">${name}</button>`
@@ -126,7 +130,7 @@ function enhancedGo(id) {
     enhancedRender();
     return;
   }
-  if (tier3() && !['dashboard', 'process-workspace', 'process-knowledgebase', 'applications', 'cases', 'documents', 'quickdocs'].includes(id)) {
+  if (tier3() && !['dashboard', 'process-workspace', 'process-knowledgebase', 'applications', 'cases', 'documents', 'quickdocs', 'assigned-work'].includes(id)) {
     toast('Dieser Bereich ist Tier-3-Managern vorbehalten.');
     return;
   }
@@ -675,7 +679,7 @@ function previewProcessSubmission(id) {
 }
 
 function openProcessSubmissionEditor(id) {
-  if (!tier3Manager() && !window.isRemoteRecordOwner?.(id)) {
+  if (!tier3Manager() && !window.isRemoteRecordOwner?.(id) && !window.isRemoteAssignedRecord?.(id)) {
     toast('Du kannst nur eigene Prozesseinreichungen bearbeiten.');
     return;
   }
@@ -777,6 +781,18 @@ function enhancedEdit(id, module) {
   const existing = db.records.find(record => record.id === id);
   const recordModule = existing?.module || module;
 
+  if (['applications', 'cases', 'documents'].includes(recordModule)) {
+    const formIntro = document.createElement('div');
+    formIntro.className = 'submission-intro notice';
+    const copy = {
+      applications: ['Antrag einreichen', 'Beschreibe dein Anliegen nachvollziehbar. Die zuständige Leitung prüft den Antrag und ergänzt die formelle Entscheidung.'],
+      cases: ['Meldung einreichen', 'Halte Sachverhalt, Beteiligte und Nachweise getrennt fest. Sensible Angaben werden nur berechtigten Rollen angezeigt.'],
+      documents: ['Dokument zur Prüfung einreichen', 'Füge ein PDF als Originalanlage hinzu und beschreibe kurz den gewünschten Prüfauftrag.']
+    }[recordModule];
+    formIntro.innerHTML = `<strong>${copy[0]}</strong><span>${copy[1]}</span>`;
+    form.querySelector('.top').after(formIntro);
+  }
+
   if (recordModule === 'applications' || recordModule === 'cases') {
     const processField = document.createElement('label');
     processField.className = 'wide';
@@ -794,6 +810,42 @@ function enhancedEdit(id, module) {
     syncProcess();
     pendingProcessId = '';
     form.querySelector('.actions').before(processField);
+  }
+
+  if (recordModule === 'documents') {
+    const attachmentField = document.createElement('label');
+    attachmentField.className = 'wide';
+    attachmentField.innerHTML = `Prüfunterlage als PDF<input name="pdfAttachment" type="file" accept="application/pdf,.pdf"><span class="muted">PDF bis 15 MB. Für den geschützten Upload bitte anmelden.</span>${existing?.attachments?.length ? `<div class="attachment-list">${existing.attachments.map((attachment, index) => `<button type="button" onclick="openSubmissionPdf('${existing.id}',${index})">PDF öffnen · ${esc(attachment.name)}</button>`).join(' ')}</div>` : ''}`;
+    form.querySelector('.actions').before(attachmentField);
+    const originalSubmit = form.onsubmit;
+    form.onsubmit = event => {
+      const attachmentInput = form.querySelector('[name="pdfAttachment"]');
+      const file = attachmentInput.files[0];
+      if (file && !window.isSupabaseAuthenticated?.()) {
+        event.preventDefault();
+        toast('Für den sicheren PDF-Upload bitte anmelden.');
+        return;
+      }
+      attachmentInput.removeAttribute('name');
+      originalSubmit.call(form, event);
+      if (!file) return;
+      const savedRecord = existing || db.records[db.records.length - 1];
+      window.uploadSubmissionPdf(savedRecord.id, file).then(() => {
+        toast('PDF sicher an den Vorgang angehängt.');
+      }).catch(error => {
+        toast(`PDF-Upload fehlgeschlagen: ${error.message}`);
+      });
+    };
+  }
+
+  if (existing && window.isRemoteAssignedRecord?.(existing.id)) {
+    const status = form.querySelector('[name="status"]');
+    const confidentiality = form.querySelector('[name="confidentiality"]');
+    const owner = form.querySelector('[name="owner"]');
+    status.innerHTML = ['In Bearbeitung', 'In Prüfung', 'Zurückgegeben', 'Abgeschlossen']
+      .map(value => `<option value="${value}" ${existing.status === value ? 'selected' : ''}>${value}</option>`).join('');
+    confidentiality.disabled = true;
+    owner.disabled = true;
   }
 
   if (recordModule === 'processes') {
