@@ -13,6 +13,7 @@ let processFormState = null;
 let createProcessFormAfterSave = false;
 let selectedQuickLayout = '';
 let processWorkspaceTab = 'overview';
+let activeCaseFileId = '';
 
 if (!states.includes('Zurückgegeben')) states.splice(states.indexOf('Genehmigt'), 0, 'Zurückgegeben');
 
@@ -227,6 +228,42 @@ function processOptions(selected = '', publishedOnly = false) {
   ).map(record =>
     `<option value="${esc(record.id)}" ${record.id === selected ? 'selected' : ''}>${esc(record.title)} (${esc(record.id)})</option>`
   ).join('');
+}
+
+function documentTemplates() {
+  return db.records.filter(record =>
+    record.module === 'documents' &&
+    record.type === 'Vorlage' &&
+    record.status !== 'Archiviert' &&
+    (
+      tier3Manager() ||
+      isPublishedWorkspaceItem(record) ||
+      (tier3() && !['Vertraulich', 'Restricted'].includes(record.confidentiality))
+    )
+  );
+}
+
+function documentTemplateOptions(selected = '', publishedOnly = false) {
+  const templates = documentTemplates().filter(record => !publishedOnly || isPublishedWorkspaceItem(record));
+  return templates.map(record =>
+    `<option value="${esc(record.id)}" ${record.id === selected ? 'selected' : ''}>${esc(record.title)} · ${esc(record.id)}</option>`
+  ).join('');
+}
+
+function previewDocumentTemplate(id) {
+  const template = documentTemplates().find(record => record.id === id)
+    || db.records.find(record => record.documentTemplateSnapshot?.id === id)?.documentTemplateSnapshot;
+  if (!template) {
+    toast('Diese Dokumentvorlage ist nicht verfügbar.');
+    return;
+  }
+  $('modal').innerHTML = `<div class="top"><div><h2>${esc(template.title)}</h2><p class="muted">${esc(template.id)} · Version ${esc(template.version || '1.0')}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><div class="panel template-preview">${esc(template.content || template.notes || 'Die Vorlage enthält noch keinen Inhalt.')}</div><p class="muted">Platzhalter wie {{Name}} werden mit passenden Prozessantworten ersetzt.</p><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button></div>`;
+  if (!$('modal').open) $('modal').showModal();
+}
+
+function documentTemplatePanel() {
+  const templates = documentTemplates();
+  return `<div class="panel"><div class="toolbar"><div><h2>Dokumentvorlagen</h2><p class="muted">Vorlagen können in Prozessen ausgewählt und mit Formularantworten befüllt werden.</p></div>${tier3Manager() ? '<button class="primary" onclick="edit(null,\'documents\')">+ Vorlage erstellen</button>' : ''}</div>${templates.length ? `<div class="tablewrap"><table><thead><tr><th>Vorlage</th><th>Version</th><th>Sichtbarkeit</th><th></th></tr></thead><tbody>${templates.map(template => `<tr><td><strong>${esc(template.title)}</strong><br><span class="muted">${esc(template.id)}</span></td><td>${esc(template.version || '1.0')}</td><td>${esc(template.confidentiality || 'Intern')}</td><td><button onclick="previewDocumentTemplate('${template.id}')">Vorschau</button>${tier3Manager() ? ` <button onclick="edit('${template.id}')">Bearbeiten</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine veröffentlichten Dokumentvorlagen vorhanden.</p>'}</div>`;
 }
 
 function saveProcessAndBuildForm() {
@@ -465,6 +502,16 @@ function startOpenProcessDocument(processId = '') {
   enhancedEdit(null, 'documents');
   const form = $('recordForm');
   if (!form || !process) return;
+  const template = process.documentTemplateSnapshot
+    || db.records.find(record => record.id === process.documentTemplateId && record.type === 'Vorlage');
+  if (template && $('docEditor')) {
+    const picker = $('templatePick');
+    if (picker && ![...picker.options].some(option => option.value === template.id)) {
+      picker.add(new Option(`${template.title} · ${template.id}`, template.id));
+    }
+    if (picker) picker.value = template.id;
+    $('docEditor').innerText = template.content || template.notes || '';
+  }
   const processField = document.createElement('label');
   processField.className = 'wide';
   processField.innerHTML = `Zugehöriger veröffentlichter Prozess<input value="${esc(process.title)}" readonly><input type="hidden" name="processId" value="${esc(process.id)}"><input type="hidden" name="processName" value="${esc(process.title)}">`;
@@ -618,7 +665,7 @@ function renderProcessFormStep() {
   const stepIndex = processFormState.stepIndex;
   const step = steps[stepIndex];
   const isLast = stepIndex === steps.length - 1;
-  $('modal').innerHTML = `<form id="processStepForm"><div class="top"><div><h2>${esc(process.title)}</h2><span class="muted">Schritt ${stepIndex + 1} von ${steps.length} · ${esc(process.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><progress value="${stepIndex + 1}" max="${steps.length}" style="width:100%;height:10px"></progress><section class="panel"><h3>${esc(step.title)}</h3><div class="formgrid">${step.fields.map((field, index) => processFormFieldMarkup(field, `field_${index}`, processFormState.answers[`${stepIndex}_${index}`])).join('')}</div></section><div class="actions">${stepIndex ? '<button type="button" onclick="previousProcessFormStep()">Zurück</button>' : ''}<button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">${isLast ? 'Absenden' : 'Weiter'}</button></div></form>`;
+  $('modal').innerHTML = `<form id="processStepForm"><div class="top"><div><h2>${esc(process.title)}</h2><span class="muted">Schritt ${stepIndex + 1} von ${steps.length} · ${esc(process.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><progress value="${stepIndex + 1}" max="${steps.length}" style="width:100%;height:10px"></progress><section class="panel"><h3>${esc(step.title)}</h3><div class="formgrid">${step.fields.map((field, index) => processFormFieldMarkup(field, `field_${index}`, processFormState.answers[`${stepIndex}_${index}`])).join('')}${isLast ? '<label class="wide">Weitere Unterlage (PDF, max. 15 MB)<input name="processAttachment" type="file" accept="application/pdf,.pdf"><span class="muted">Die Datei wird nach dem Absenden sicher an die Akte angehängt.</span></label>' : ''}</div></section><div class="actions">${stepIndex ? '<button type="button" onclick="previousProcessFormStep()">Zurück</button>' : ''}<button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">${isLast ? 'Absenden' : 'Weiter'}</button></div></form>`;
   $('processStepForm').onsubmit = event => {
     event.preventDefault();
     captureProcessFormStep();
@@ -647,15 +694,39 @@ function formatProcessSubmissionContent(processName, steps, answers) {
   ).join('\n\n')}`;
 }
 
-function submitProcessForm() {
+async function submitProcessForm() {
   const process = db.records.find(record => record.id === processFormState?.processId);
   if (!process) {
     toast('Der Prozess wurde nicht gefunden.');
     return;
   }
+  const attachment = $('processStepForm')?.querySelector('[name="processAttachment"]')?.files?.[0];
+  if (attachment && (attachment.type !== 'application/pdf' || attachment.size > 15 * 1024 * 1024)) {
+    toast('Bitte eine PDF-Datei bis maximal 15 MB auswählen.');
+    return;
+  }
+  if (attachment && !window.isSupabaseAuthenticated?.()) {
+    toast('Für sichere Aktenanlagen bitte anmelden.');
+    return;
+  }
   const processFormSnapshot = JSON.parse(JSON.stringify(process.processFormSteps));
   const formAnswers = { ...processFormState.answers };
   const answers = formatProcessSubmissionContent(process.title, processFormSnapshot, formAnswers);
+  const recordId = `APP-${new Date().getFullYear()}-${String(++db.seq).padStart(5, '0')}`;
+  const template = documentTemplates().find(record => record.id === process.documentTemplateId)
+    || process.documentTemplateSnapshot;
+  const substitutions = {
+    name: db.profile,
+    datum: today(),
+    aktenzeichen: recordId,
+    prozess: process.title
+  };
+  processFormSnapshot.forEach((step, stepIndex) => step.fields.forEach((field, fieldIndex) => {
+    substitutions[field.label.toLocaleLowerCase('de')] = formAnswers[`${stepIndex}_${fieldIndex}`] || '—';
+  }));
+  const documentContent = template
+    ? `${String(template.content || template.notes || '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_match, key) => substitutions[String(key).toLocaleLowerCase('de')] || '—')}\n\nEingegangene Formularantworten\n${answers}`
+    : answers;
   const item = {
     module: 'applications',
     type: 'Formulareingabe',
@@ -667,20 +738,30 @@ function submitProcessForm() {
     processId: process.id,
     processName: process.title,
     content: answers,
-    documentContent: answers,
+    documentContent,
+    documentTemplateId: template?.id || null,
+    documentTemplateName: template?.title || '',
     processFormSnapshot,
     formAnswers,
     notes: answers,
     submittedBy: db.viewRole,
     created: now(),
     updated: now(),
-    id: `APP-${new Date().getFullYear()}-${String(++db.seq).padStart(5, '0')}`
+    id: recordId
   };
   db.records.push(item);
   save('Prozessformular eingereicht: ' + item.id);
   processFormState = null;
   $('modal').close();
   render();
+  if (attachment) {
+    try {
+      await window.uploadSubmissionPdf(item.id, attachment);
+    } catch (error) {
+      toast(`Anfrage gesendet, aber das PDF konnte nicht angehängt werden: ${error.message}`);
+      return;
+    }
+  }
   toast('Anfrage an Tier 3 Manager gesendet');
 }
 
@@ -784,11 +865,130 @@ function openProcessSignatureDialog(id) {
   if (!$('modal').open) $('modal').showModal();
 }
 
+function canOpenCaseFile(record) {
+  return Boolean(record && (
+    tier3Manager() ||
+    window.isRemoteAssignedRecord?.(record.id)
+  ));
+}
+
+function openCaseFile(id) {
+  const record = db.records.find(item => item.id === id);
+  if (!record || !['applications', 'cases', 'documents'].includes(record.module)) {
+    toast('Die Anfrage oder Akte wurde nicht gefunden.');
+    return;
+  }
+  if (!canOpenCaseFile(record)) {
+    toast('Die Akte ist nur für Tier-3-Manager, den Ersteller und zuständige Mitarbeitende verfügbar.');
+    return;
+  }
+  activeCaseFileId = id;
+  current = 'case-file';
+  enhancedNav();
+  enhancedRender();
+}
+
+async function renderCaseFilePage() {
+  const record = db.records.find(item => item.id === activeCaseFileId);
+  if (!canOpenCaseFile(record)) {
+    $('app').innerHTML = heading('Kein Zugriff', 'Diese Akte ist nicht für dein Konto freigegeben.');
+    return;
+  }
+  const canManage = tier3Manager();
+  const allowedStatuses = canManage
+    ? ['In Prüfung', 'In Bearbeitung', 'Zurückgegeben', 'Genehmigt', 'Abgelehnt', 'Abgeschlossen']
+    : ['In Bearbeitung', 'In Prüfung', 'Zurückgegeben', 'Abgeschlossen'];
+  if (record.status && !allowedStatuses.includes(record.status)) allowedStatuses.unshift(record.status);
+  let workers = [];
+  let workerError = '';
+  if (canManage && window.getCaseFileWorkers) {
+    try {
+      workers = await window.getCaseFileWorkers();
+    } catch (error) {
+      workerError = error.message;
+    }
+  }
+  if (current !== 'case-file' || activeCaseFileId !== record.id) return;
+  const attachments = Array.isArray(record.attachments) ? record.attachments : [];
+  const journal = Array.isArray(record.caseJournal) ? [...record.caseJournal].reverse() : [];
+  const signatureAction = canManage && record.type === 'Formulareingabe' && !record.signature
+    ? `<button class="primary" onclick="openProcessSignatureDialog('${record.id}')">Unterschrift ablegen</button>`
+    : '';
+  const fields = [
+    ['Eingereichtes Dokument', record.documentContent || record.content || ''],
+    ['Antrag / Sachverhalt', record.notes || record.content || ''],
+    ['Beteiligte', record.parties || ''],
+    ['Weitere Akteninhalte', record.caseContent || ''],
+    ['Prüfung / Analyse', record.analysis || ''],
+    ['Entscheidung / Bearbeitungsnotiz', record.decision || '']
+  ];
+  $('app').innerHTML = heading('Bearbeitungsakte', `${record.title} · ${record.id} · ${record.processName || record.type || 'Anfrage'}`,
+    `<button onclick="closeCaseFile()">Zur Übersicht</button><button onclick="downloadCaseDossierPdf('${record.id}')">Gesamtakte als PDF</button>${signatureAction}`)
+    + `<div class="case-file-summary"><div class="case-file-mark"><span>IMS</span><strong>${esc(record.id)}</strong></div><div><span class="muted">Eingereicht von</span><strong>${esc(record.submittedBy || record.owner || 'Unbekannt')}</strong></div><div><span class="muted">Status</span><strong>${esc(record.status || 'Offen')}</strong></div><div><span class="muted">Zuständig</span><strong>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</strong></div><div><span class="muted">Eingang</span><strong>${esc(record.created ? new Date(record.created).toLocaleString('de-DE') : '—')}</strong></div><div><span class="muted">Freigabe</span><strong>${esc(record.signature?.signedBy || 'Noch nicht unterschrieben')}</strong></div></div>`
+    + (canManage ? `<section class="panel"><div class="toolbar"><div><h2>Akte zuweisen</h2><p class="muted">Zugewiesene Tier-2- und Tier-3-Mitarbeitende können die Akte öffnen, bearbeiten und ergänzen.</p></div></div>${workerError ? `<p class="notice">Mitarbeitende konnten nicht geladen werden: ${esc(workerError)}</p>` : `<div class="case-file-assign"><select id="caseFileAssignee" aria-label="Mitarbeiter auswählen"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${esc(worker.id)}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)} · ${worker.role === 'tier2' ? 'Tier 2' : 'Tier 3'}</option>`).join('')}</select><button class="primary" onclick="assignCaseFile('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button class="danger" onclick="releaseCaseFile('${record.id}')">Zuweisung lösen</button>` : ''}</div>`}</section>` : '')
+    + `<section class="panel"><div class="toolbar"><div><h2>Akteninhalt</h2><p class="muted">Bearbeitungsvermerke und Ergänzungen werden mit der Akte synchronisiert.</p></div></div><form id="caseFileForm" class="case-file-form"><label class="wide">Titel<input name="title" value="${esc(record.title || '')}" required></label>${fields.map(([label, value], index) => `<label class="wide">${label}<textarea name="${['documentContent', 'notes', 'parties', 'caseContent', 'analysis', 'decision'][index]}">${esc(value)}</textarea></label>`).join('')}<label>Frist<input name="due" type="date" value="${esc(record.due || '')}"></label><label>Status<select name="status">${allowedStatuses.map(status => `<option ${record.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label><div class="actions wide"><button class="primary" type="submit">Akteninhalt speichern</button></div></form></section>`
+    + `<section class="panel"><div class="toolbar"><div><h2>Anlagen <span class="tag">${attachments.length}</span></h2><p class="muted">Eingereichte Originale und ergänzende PDF-Unterlagen.</p></div><label class="case-file-upload">+ PDF zur Akte<input id="caseFileUploads" type="file" accept="application/pdf,.pdf" multiple hidden></label></div><div class="case-file-attachments">${attachments.map((attachment, index) => `<div class="case-file-attachment"><div><strong>${esc(attachment.name)}</strong><span class="muted">${esc(attachment.uploadedAt ? new Date(attachment.uploadedAt).toLocaleString('de-DE') : 'PDF-Anlage')} · ${(Number(attachment.size || 0) / 1024 / 1024).toFixed(2)} MB</span></div><button onclick="openSubmissionPdf('${record.id}',${index})">Öffnen</button></div>`).join('') || '<p class="muted">Noch keine PDF-Anlagen.</p>'}</div></section>`
+    + `<section class="panel"><div class="toolbar"><div><h2>Aktenverlauf</h2><p class="muted">Chronologische Bearbeitungs- und Gesprächsnotizen.</p></div></div><form id="caseJournalForm"><label>Neuer Vermerk<textarea name="note" required placeholder="Bearbeitung, Rückfrage oder Ergebnis dokumentieren"></textarea></label><div class="actions"><button class="primary" type="submit">Vermerk hinzufügen</button></div></form><div class="case-file-timeline">${journal.map(entry => `<article class="case-file-journal"><span class="case-file-dot"></span><div><strong>${esc(entry.author || 'Mitarbeitende')}</strong><span class="muted">${esc(entry.created ? new Date(entry.created).toLocaleString('de-DE') : '')}</span><p>${esc(entry.text)}</p></div></article>`).join('') || '<p class="muted">Noch keine Vermerke dokumentiert.</p>'}</div></section>`;
+  $('caseFileForm').onsubmit = event => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const documentChanged = (record.documentContent || record.content || '') !== values.documentContent;
+    const signatureInvalidated = documentChanged && Boolean(record.signature);
+    Object.assign(record, values, { updated: now() });
+    if (record.type === 'Formulareingabe') record.content = values.documentContent;
+    if (signatureInvalidated) {
+      delete record.signature;
+      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+    }
+    window.save(`Akte aktualisiert: ${record.id}`);
+    toast(signatureInvalidated
+      ? 'Akteninhalt gespeichert; eine bestehende Unterschrift wurde aufgehoben.'
+      : 'Akteninhalt gespeichert.');
+    renderCaseFilePage();
+  };
+  $('caseJournalForm').onsubmit = event => {
+    event.preventDefault();
+    const text = String(new FormData(event.currentTarget).get('note') || '').trim();
+    if (!text) return;
+    record.caseJournal = record.caseJournal || [];
+    record.caseJournal.push({ text, author: db.profile, created: now() });
+    record.updated = now();
+    window.save(`Aktenvermerk hinzugefügt: ${record.id}`);
+    renderCaseFilePage();
+  };
+  $('caseFileUploads').onchange = async event => {
+    const files = [...event.currentTarget.files];
+    if (files.some(file => file.type !== 'application/pdf' || file.size > 15 * 1024 * 1024)) {
+      toast('Jede Anlage muss eine PDF-Datei bis maximal 15 MB sein.');
+      event.currentTarget.value = '';
+      return;
+    }
+    if (files.length && !window.isSupabaseAuthenticated?.()) {
+      toast('Für sichere Aktenanlagen bitte anmelden.');
+      return;
+    }
+    try {
+      for (const file of files) await window.uploadSubmissionPdf(record.id, file);
+      toast(`${files.length} PDF-Anlage(n) zur Akte hinzugefügt.`);
+      await renderCaseFilePage();
+    } catch (error) {
+      toast(`PDF-Anlage fehlgeschlagen: ${error.message}`);
+    }
+  };
+}
+
+function closeCaseFile() {
+  current = 'applications';
+  enhancedNav();
+  enhancedRender();
+}
+
 function processSubmissionReviewPanel() {
   const submissions = db.records.filter(record =>
-    record.module === 'applications' && record.type === 'Formulareingabe'
+    record.module === 'applications' && record.type === 'Formulareingabe' &&
+    (tier3Manager() || window.isRemoteRecordOwner?.(record.id) || window.isRemoteAssignedRecord?.(record.id))
   ).sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
-  return `<div class="panel"><h2>Prozessformular-Einreichungen</h2><p class="muted">Hier kannst du eingereichte Formulare wieder öffnen, Dokumente bearbeiten und die Unterschrift manuell ablegen.</p>${submissions.length ? `<div class="tablewrap"><table><thead><tr><th>Einreichung</th><th>Prozess</th><th>Status</th><th>Unterschrift</th><th>Aktionen</th></tr></thead><tbody>${submissions.map(record => `<tr><td>${esc(record.title)}<br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.processName || record.processId || '—')}</td><td>${tag(record.status)}</td><td>${record.signature ? `Unterschrieben: ${esc(record.signature.signedBy)}` : 'Noch nicht unterschrieben'}</td><td><button onclick="openProcessSubmissionEditor('${record.id}')">Bearbeiten</button> <button onclick="previewProcessSubmission('${record.id}')">Dokument ansehen</button> ${record.signature ? '' : `<button class="primary" onclick="openProcessSignatureDialog('${record.id}')">Unterschrift ablegen</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Prozessformulare eingereicht.</p>'}</div>`;
+  return `<div class="panel"><h2>Prozessformular-Einreichungen</h2><p class="muted">Tier-2- und Tier-3-Einreichungen erscheinen hier als Anfrage. Für die Leitung und zuständige Mitarbeitende öffnet sich die vollständige Bearbeitungsakte.</p>${submissions.length ? `<div class="tablewrap"><table><thead><tr><th>Einreichung</th><th>Prozess</th><th>Status</th><th>Anlagen</th><th>Aktionen</th></tr></thead><tbody>${submissions.map(record => `<tr><td>${esc(record.title)}<br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.processName || record.processId || '—')}</td><td>${tag(record.status)}</td><td>${record.attachments?.length || 0}</td><td>${canOpenCaseFile(record) ? `<button class="primary" onclick="openCaseFile('${record.id}')">Akte öffnen</button>` : `<button onclick="edit('${record.id}')">Meine Anfrage bearbeiten</button>`} <button onclick="previewProcessSubmission('${record.id}')">Anfrage ansehen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine zugänglichen Prozesseinreichungen vorhanden.</p>'}</div>`;
 }
 
 function enhancedEdit(id, module) {
@@ -798,8 +998,21 @@ function enhancedEdit(id, module) {
     toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
     return;
   }
+  if (existingRecord?.module === 'documents' && existingRecord.type === 'Vorlage' && !tier3Manager()) {
+    toast('Dokumentvorlagen können nur Tier-3-Manager bearbeiten.');
+    return;
+  }
+  if (existingRecord && ['applications', 'cases'].includes(existingRecord.module) &&
+      (tier3Manager() || window.isRemoteAssignedRecord?.(id))) {
+    openCaseFile(id);
+    return;
+  }
   if (existingRecord?.module === 'applications' && existingRecord.type === 'Formulareingabe') {
-    if (tier2() && !window.isRemoteAssignedRecord?.(id)) {
+    if (tier3Manager() || window.isRemoteAssignedRecord?.(id)) {
+      openCaseFile(id);
+      return;
+    }
+    if (tier2() && !window.isRemoteRecordOwner?.(id)) {
       toast('Prozess-Einreichungen können nur vom Ersteller, einem zuständigen Mitarbeiter oder einem Tier-3-Manager bearbeitet werden.');
       return;
     }
@@ -811,6 +1024,31 @@ function enhancedEdit(id, module) {
   if (!form) return;
   const existing = db.records.find(record => record.id === id);
   const recordModule = existing?.module || module;
+
+  if (recordModule === 'documents') {
+    const typeSelect = form.querySelector('[name="type"]');
+    if (tier3Manager() && typeSelect && ![...typeSelect.options].some(option => option.value === 'Vorlage')) {
+      typeSelect.add(new Option('Dokumentvorlage', 'Vorlage'));
+    }
+    if (existing?.type === 'Vorlage' && typeSelect) typeSelect.value = 'Vorlage';
+    if (typeSelect && !tier3Manager()) {
+      [...typeSelect.options].filter(option => option.value === 'Vorlage').forEach(option => option.remove());
+    }
+    const templatePicker = form.querySelector('#templatePick');
+    if (templatePicker) {
+      templatePicker.innerHTML = `<option value="">— Vorlage auswählen —</option>${documentTemplateOptions()}`;
+    }
+    if (tier3Manager() && typeSelect) {
+      const templateHint = document.createElement('p');
+      templateHint.className = 'notice wide';
+      templateHint.textContent = 'Dokumentvorlage: verwende Platzhalter wie {{Name}} oder {{Aktenzeichen}}. Setze Vertraulichkeit auf „Öffentlich“ und Status auf „Genehmigt“, damit sie in Tier-2-/Tier-3-Prozessen auswählbar ist.';
+      templateHint.hidden = typeSelect.value !== 'Vorlage';
+      typeSelect.addEventListener('change', () => {
+        templateHint.hidden = typeSelect.value !== 'Vorlage';
+      });
+      form.querySelector('.formgrid').appendChild(templateHint);
+    }
+  }
 
   if (['applications', 'cases', 'documents'].includes(recordModule)) {
     const formIntro = document.createElement('div');
@@ -880,6 +1118,21 @@ function enhancedEdit(id, module) {
   }
 
   if (recordModule === 'processes') {
+    const savedTemplate = existing?.documentTemplateSnapshot;
+    const templateOptions = documentTemplateOptions(existing?.documentTemplateId || '', true);
+    const savedTemplateOption = savedTemplate && !templateOptions.includes(`value="${esc(savedTemplate.id)}"`)
+      ? `<option value="${esc(savedTemplate.id)}" selected>${esc(savedTemplate.title)} · gespeicherte Prozessversion</option>`
+      : '';
+    const templateField = document.createElement('div');
+    templateField.className = 'wide process-template-field';
+    templateField.innerHTML = `<label>Dokumentvorlage für Einreichungen<select name="documentTemplateId"><option value="">— Keine Dokumentvorlage —</option>${templateOptions}${savedTemplateOption}</select></label><span class="muted">Die Vorlage wird beim Starten mit passenden Antworten befüllt. Formularschritte bleiben separat konfigurierbar.</span>`;
+    const templatePreviewButton = document.createElement('button');
+    templatePreviewButton.type = 'button';
+    templatePreviewButton.textContent = 'Vorlage vorschauen';
+    templatePreviewButton.onclick = () => previewDocumentTemplate(templateField.querySelector('select').value);
+    templateField.appendChild(templatePreviewButton);
+    form.querySelector('.actions').before(templateField);
+
     const autoOpenForm = !existing && createProcessFormAfterSave;
     createProcessFormAfterSave = false;
     const builderButton = document.createElement('button');
@@ -889,18 +1142,30 @@ function enhancedEdit(id, module) {
       ? openProcessFormBuilder(existing.id)
       : saveProcessAndBuildForm();
     form.querySelector('.actions').insertBefore(builderButton, form.querySelector('.actions').firstChild);
-    if (!existing) {
-      const originalSubmit = form.onsubmit;
-      form.onsubmit = event => {
-        const openBuilder = autoOpenForm || form.dataset.openProcessBuilder === 'true';
-        delete form.dataset.openProcessBuilder;
-        originalSubmit.call(form, event);
-        if (openBuilder) {
-          const createdProcess = db.records[db.records.length - 1];
-          if (createdProcess?.module === 'processes') openProcessFormBuilder(createdProcess.id);
-        }
-      };
-    }
+    const originalSubmit = form.onsubmit;
+    form.onsubmit = event => {
+      const openBuilder = autoOpenForm || form.dataset.openProcessBuilder === 'true';
+      delete form.dataset.openProcessBuilder;
+      const templateId = templateField.querySelector('select').value;
+      const template = documentTemplates().find(item => item.id === templateId);
+      const savedSnapshot = existing?.documentTemplateSnapshot?.id === templateId
+        ? existing.documentTemplateSnapshot
+        : null;
+      if (templateId && !isPublishedWorkspaceItem(template) && !savedSnapshot) {
+        event.preventDefault();
+        toast('Bitte eine veröffentlichte Dokumentvorlage auswählen.');
+        return;
+      }
+      originalSubmit.call(form, event);
+      const savedProcess = existing || db.records[db.records.length - 1];
+      if (savedProcess?.module === 'processes') {
+        savedProcess.documentTemplateSnapshot = template
+          ? { id: template.id, title: template.title, content: template.content || template.notes || '' }
+          : savedSnapshot;
+        window.save(`Dokumentvorlage für Prozess gespeichert: ${savedProcess.id}`);
+      }
+      if (openBuilder && savedProcess?.module === 'processes') openProcessFormBuilder(savedProcess.id);
+    };
   }
 
   if (!tier3Manager() && !existing && ['applications', 'cases', 'documents'].includes(recordModule)) {
@@ -1035,6 +1300,7 @@ function publicResources(module) {
   return db.records.filter(record =>
     record.module === module &&
     !(module === 'documents' && record.type === 'Tier-2-Formular') &&
+    !(module === 'documents' && record.type === 'Vorlage') &&
     record.confidentiality === 'Öffentlich' &&
     ['Genehmigt', 'Abgeschlossen'].includes(record.status)
   ).sort((a, b) => String(b.updated || b.created || '').localeCompare(String(a.updated || a.created || '')));
@@ -1230,6 +1496,12 @@ function tier2Portal() {
 
 function enhancedRender() {
   ensureRolePicker();
+  if (current === 'case-file') {
+    renderCaseFilePage().catch(error => {
+      $('app').innerHTML = heading('Akte konnte nicht geladen werden', error.message);
+    });
+    return;
+  }
   if (tier2()) {
     current = 'portal';
     $('side').classList.remove('open');
@@ -1261,6 +1533,7 @@ function enhancedRender() {
     return;
   }
   originalRender();
+  if (current === 'documents') $('app').insertAdjacentHTML('beforeend', documentTemplatePanel());
   if (current === 'processes') {
     $('app').insertAdjacentHTML('beforeend', processFormManagementPanel());
     const createButton = $('app').querySelector('.top .primary');
@@ -1299,6 +1572,12 @@ window.openChampionshipRace = openChampionshipRace;
 window.addChampionshipEntry = addChampionshipEntry;
 window.downloadResource = downloadResource;
 window.startPortalProcess = startPortalProcess;
+window.openCaseFile = openCaseFile;
+window.closeCaseFile = closeCaseFile;
+window.assignCaseFile = id => window.assignCaseFileHandler?.(id);
+window.releaseCaseFile = id => window.releaseCaseFileHandler?.(id);
+window.downloadCaseDossierPdf = id => window.downloadCaseDossierPdfHandler?.(id);
+window.previewDocumentTemplate = previewDocumentTemplate;
 window.renderChampionship = renderChampionship;
 window.tier2DocumentTable = tier2DocumentTable;
 window.saveProcessAndBuildForm = saveProcessAndBuildForm;
@@ -1327,6 +1606,7 @@ window.printQuickDocument = printQuickDocument;
 window.openQuickDocs = openQuickDocs;
 const enhancementStyles = document.createElement('style');
 enhancementStyles.textContent = '#rolePicker{width:auto;min-width:110px}.submission{max-width:100%}.quick-layout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.quick-layout-card{margin:0}.quick-layout-card h3{margin-top:10px}.quick-layout-card p{min-height:44px}.layout-image-button{display:block;width:100%;padding:10px;background:#eef2f6;border:0}.layout-thumbnail{display:block;width:min(100%,160px);height:auto;margin:auto}.quick-layout-card .actions{justify-content:space-between}.quick-composer-grid{display:grid;grid-template-columns:minmax(180px,.7fr) minmax(0,2fr);gap:16px}.process-form-field{padding:14px}.quick-preview-wrap{max-height:65vh;overflow:auto}.process-workspace-list,.process-knowledgebase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.process-workspace-card{margin:0}.process-workspace-card .actions{justify-content:flex-start}.process-knowledgebase-card{display:flex;flex-direction:column;gap:8px;text-align:left;width:100%;margin:0}.process-kb-content{max-height:68vh;overflow:auto}.process-kb-section{border-bottom:1px solid var(--line);padding:14px 0}.process-kb-section h3{margin-bottom:8px}.process-kb-section li{margin:5px 0}.quick-document.layout-letter .qd-brand{border-bottom:3px solid var(--accent)}.quick-document.layout-application .qd-meta{border-top:3px solid var(--accent)}.quick-document.layout-decision h1{padding-left:14px;border-left:5px solid var(--accent)}.quick-document.layout-report .qd-content{border-left:3px solid var(--accent);padding-left:16px}.quick-document.layout-agreement .qd-signatures{margin-top:100px}.quick-document.layout-training .qd-meta{border-bottom:2px solid var(--accent)}.quick-document.layout-finance .qd-meta{background:#f1f7f4}.quick-document.layout-announcement h1{background:#f1f5fa;padding:16px}.quick-document.layout-audit .qd-category{border-bottom:1px solid var(--accent);padding-bottom:8px}.quick-document.layout-case .qd-category{font-weight:800}.quick-document.layout-table .qd-category{border-bottom:2px solid var(--accent);padding-bottom:8px}.quick-document.layout-checklist .qd-signatures{margin-top:100px}@media(max-width:800px){.quick-composer-grid{grid-template-columns:1fr}}';
+enhancementStyles.textContent += '.case-file-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:1px;overflow:hidden;margin:18px 0 22px;border:1px solid var(--line);border-radius:12px;background:var(--line)}.case-file-summary>div{display:grid;align-content:center;gap:5px;min-height:90px;padding:14px 16px;background:var(--panel)}.case-file-summary .case-file-mark{background:linear-gradient(135deg,#102b43,#1b5264);color:#fff}.case-file-mark span{font-size:10px;letter-spacing:2px;color:#8cebe4}.case-file-mark strong{font-size:16px;overflow-wrap:anywhere}.case-file-assign{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.case-file-assign select{max-width:420px}.case-file-form .actions{justify-content:flex-start}.case-file-attachments{display:grid;gap:8px}.case-file-attachment{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:9px}.case-file-attachment>div{display:grid;gap:4px;overflow-wrap:anywhere}.case-file-upload{display:inline-flex!important;align-items:center;width:auto!important;padding:9px 13px;border-radius:7px;background:var(--accent);color:white!important;font-size:13px!important;font-weight:650;cursor:pointer}.case-file-timeline{display:grid;gap:0;margin-top:20px}.case-file-journal{position:relative;display:grid;grid-template-columns:16px 1fr;gap:10px;padding:0 0 18px}.case-file-dot{width:9px;height:9px;margin-top:5px;border-radius:50%;background:#50cfc5;box-shadow:0 0 0 4px color-mix(in srgb,#50cfc5 16%,transparent)}.case-file-journal>div{display:grid;gap:4px}.case-file-journal p{margin:4px 0 0;white-space:pre-wrap}.template-preview{white-space:pre-wrap;max-height:60vh;overflow:auto;padding:28px}.case-file-form textarea{min-height:100px}@media(max-width:700px){.case-file-attachment{align-items:flex-start;flex-direction:column}.case-file-assign select{max-width:none}}';
 document.head.appendChild(enhancementStyles);
 enhancedNav();
 enhancedRender();
