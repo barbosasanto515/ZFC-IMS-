@@ -19,6 +19,7 @@
   let pushAgain = false;
   let lastSynced = new Map();
   let ownedRecordIds = new Set();
+  let recordCreatorIds = new Map();
   let clientSequenceBase;
   let motionTimer;
   let pdfLibPromise;
@@ -168,6 +169,7 @@
     db.records = records.filter(record => record.module !== 'quickdocs');
     db.quickdocs = records.filter(record => record.module === 'quickdocs');
     ownedRecordIds = new Set(rows.filter(row => row.created_by === session.user.id).map(row => row.id));
+    recordCreatorIds = new Map(rows.map(row => [row.id, row.created_by]));
     lastSynced = new Map(records.map(record => [record.id, serialized(record)]));
     updateLocalCache();
   }
@@ -692,6 +694,32 @@
     await updateAssignment(recordId, { assignedTo: null, assigneeName: '', status: 'In Prüfung' }, `Zuweisung gelöst: ${recordId}`);
   }
 
+  async function returnQuickDocumentToSender(recordId) {
+    if (!isManager()) {
+      toast('Nur Tier-3-Manager dürfen Sofortdokumente zurücksenden.');
+      return false;
+    }
+    const record = db.records.find(item => item.id === recordId && item.type === 'Sofortdokument');
+    const creatorId = recordCreatorIds.get(recordId);
+    if (!record || !creatorId) {
+      toast('Der ursprüngliche Absender konnte nicht ermittelt werden.');
+      return false;
+    }
+    record.assignedTo = creatorId;
+    record.assigneeName = record.submittedBy || record.owner || '';
+    const { error } = await supabase.from('app_records').update({
+      payload: record,
+      assigned_to: creatorId
+    }).eq('id', recordId);
+    if (error) {
+      toast(`Dokument konnte nicht zurückgesendet werden: ${error.message}`);
+      return false;
+    }
+    lastSynced.set(record.id, serialized(record));
+    originalSave(`Sofortdokument an ${record.assigneeName} zurückgesendet: ${record.id}`);
+    return true;
+  }
+
   async function updateAssignedRecord(recordId, status) {
     if (!session || !['tier2', 'tier3'].includes(profile?.role)) return;
     const record = db.records.find(item => item.id === recordId && item.assignedTo === session.user.id);
@@ -867,6 +895,7 @@
   window.sendCaseToWorker = sendCaseToWorker;
   window.returnForCompletion = returnForCompletion;
   window.releaseWorkRecord = releaseWorkRecord;
+  window.returnQuickDocumentToSender = returnQuickDocumentToSender;
   window.returnAssignedRecord = recordId => updateAssignedRecord(recordId, 'In Prüfung');
   window.completeAssignedRecord = recordId => updateAssignedRecord(recordId, 'Abgeschlossen');
 

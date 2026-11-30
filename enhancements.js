@@ -18,21 +18,21 @@ let activeCaseFileId = '';
 if (!states.includes('Zurückgegeben')) states.splice(states.indexOf('Genehmigt'), 0, 'Zurückgegeben');
 
 const quickLayouts = [
-  { id: 'official-letter', name: 'Offizielles Anschreiben', description: 'Briefkopf, Empfängerfeld, Betreff und Unterschrift.', kind: 'letter', accent: '#18365d' },
-  { id: 'application', name: 'Antrag & Gesuch', description: 'Strukturierter Antrag mit Referenz und Entscheidungsfeld.', kind: 'application', accent: '#235b8e' },
-  { id: 'decision', name: 'Entscheidung & Verfügung', description: 'Formale Entscheidung mit Begründung und Rechtsmittelhinweis.', kind: 'decision', accent: '#4b536b' },
-  { id: 'internal-memo', name: 'Internes Memo', description: 'Kompakte interne Mitteilung mit Absender und Verteiler.', kind: 'memo', accent: '#42677a' },
-  { id: 'incident-report', name: 'Ereignisbericht', description: 'Zeitlicher Ablauf, Beteiligte und Sachverhalt.', kind: 'report', accent: '#9b493f' },
-  { id: 'race-sheet', name: 'Renn-Aufstellung', description: 'Tabellarische Renn- oder Ergebnisübersicht.', kind: 'table', accent: '#2b5b4b' },
-  { id: 'meeting-minutes', name: 'Sitzungsprotokoll', description: 'Teilnehmende, Traktanden, Beschlüsse und Aufgaben.', kind: 'minutes', accent: '#57518a' },
-  { id: 'audit-report', name: 'Prüf- & Auditbericht', description: 'Prüfumfang, Feststellungen und Massnahmen.', kind: 'audit', accent: '#6f5c34' },
-  { id: 'certificate', name: 'Bescheinigung', description: 'Zentrierte, formelle Bestätigung oder Auszeichnung.', kind: 'certificate', accent: '#98752e' },
-  { id: 'agreement', name: 'Vereinbarung', description: 'Vertragsähnliche Vereinbarung mit Parteien und Signaturen.', kind: 'agreement', accent: '#375a75' },
-  { id: 'finance-note', name: 'Finanzbeleg', description: 'Finanzielle Angaben mit sauberem Summen- und Referenzbereich.', kind: 'finance', accent: '#28705d' },
-  { id: 'action-checklist', name: 'Massnahmen-Checkliste', description: 'Abhakbare Schritte, Zuständigkeiten und Fristen.', kind: 'checklist', accent: '#48724b' },
-  { id: 'announcement', name: 'Offizielle Mitteilung', description: 'Hervorgehobene Bekanntmachung für einen klaren Verteiler.', kind: 'announcement', accent: '#275c91' },
-  { id: 'case-cover', name: 'Fall-Deckblatt', description: 'Aktenzeichen, Parteien und Dokumentenübersicht.', kind: 'case', accent: '#633f62' },
-  { id: 'training-record', name: 'Schulungsnachweis', description: 'Teilnahme, Kursdetails und Bestätigung.', kind: 'training', accent: '#32727a' }
+  { id: 'official-letter', name: 'Offizielles Anschreiben', description: 'Briefkopf, Adressfeld, Betreff und formelle Grussformel.', kind: 'letter', accent: '#18365d', fields: [{ name: 'subject', label: 'Betreff', placeholder: 'Worum geht es in diesem Schreiben?' }, { name: 'greeting', label: 'Anrede', placeholder: 'Sehr geehrte Damen und Herren' }, { name: 'closing', label: 'Grussformel', placeholder: 'Freundliche Grüsse' }] },
+  { id: 'application', name: 'Antrag & Gesuch', description: 'Antragsteller, beantragte Entscheidung und Begründung.', kind: 'application', accent: '#235b8e', fields: [{ name: 'applicant', label: 'Antragsteller / Organisation' }, { name: 'request', label: 'Beantragte Entscheidung', type: 'textarea' }, { name: 'justification', label: 'Begründung', type: 'textarea' }] },
+  { id: 'decision', name: 'Entscheidung & Verfügung', description: 'Entscheid, Erwägungen und nächster Schritt.', kind: 'decision', accent: '#4b536b', fields: [{ name: 'decision', label: 'Entscheid', type: 'textarea' }, { name: 'reasoning', label: 'Begründung / Erwägungen', type: 'textarea' }, { name: 'nextSteps', label: 'Frist / nächster Schritt' }] },
+  { id: 'internal-memo', name: 'Internes Memo', description: 'Empfänger, Absender, Priorität und interne Mitteilung.', kind: 'memo', accent: '#42677a', fields: [{ name: 'to', label: 'Verteiler / Empfänger' }, { name: 'priority', label: 'Priorität' }, { name: 'memo', label: 'Kernaussage', type: 'textarea' }] },
+  { id: 'incident-report', name: 'Ereignisbericht', description: 'Zeit, Ort, Beteiligte, Ablauf und Folgemassnahmen.', kind: 'report', accent: '#9b493f', fields: [{ name: 'incidentDate', label: 'Zeitpunkt', type: 'datetime-local' }, { name: 'location', label: 'Ort / Bereich' }, { name: 'people', label: 'Beteiligte / Zeugen' }, { name: 'timeline', label: 'Ablauf / Sachverhalt', type: 'textarea' }] },
+  { id: 'race-sheet', name: 'Renn-Aufstellung', description: 'Rennen, Division, Teilnehmer und Resultate.', kind: 'table', accent: '#2b5b4b', fields: [{ name: 'event', label: 'Rennen / Veranstaltung' }, { name: 'division', label: 'Division / Klasse' }, { name: 'participants', label: 'Teilnehmer / Startnummern', type: 'textarea' }, { name: 'results', label: 'Aufstellung / Resultate', type: 'textarea' }] },
+  { id: 'meeting-minutes', name: 'Sitzungsprotokoll', description: 'Sitzungsleitung, Teilnehmende, Beschlüsse und Aufgaben.', kind: 'minutes', accent: '#57518a', fields: [{ name: 'meetingDate', label: 'Sitzungsdatum', type: 'datetime-local' }, { name: 'participants', label: 'Teilnehmende', type: 'textarea' }, { name: 'agenda', label: 'Traktanden', type: 'textarea' }, { name: 'decisions', label: 'Beschlüsse / Pendenzen', type: 'textarea' }] },
+  { id: 'audit-report', name: 'Prüf- & Auditbericht', description: 'Prüfumfang, Feststellungen, Risiken und Korrekturmassnahmen.', kind: 'audit', accent: '#6f5c34', fields: [{ name: 'scope', label: 'Prüfumfang' }, { name: 'findings', label: 'Feststellungen', type: 'textarea' }, { name: 'risk', label: 'Risikoeinstufung' }, { name: 'correctiveAction', label: 'Korrekturmassnahmen', type: 'textarea' }] },
+  { id: 'certificate', name: 'Bescheinigung', description: 'Person, Leistung, Gültigkeit und Bestätigung.', kind: 'certificate', accent: '#98752e', fields: [{ name: 'achievement', label: 'Leistung / Grund der Bescheinigung', type: 'textarea' }, { name: 'validity', label: 'Gültigkeit / Zeitraum' }] },
+  { id: 'agreement', name: 'Vereinbarung', description: 'Vertragsparteien, Gegenstand, Bedingungen und Laufzeit.', kind: 'agreement', accent: '#375a75', fields: [{ name: 'parties', label: 'Vertragsparteien', type: 'textarea' }, { name: 'subject', label: 'Gegenstand der Vereinbarung' }, { name: 'terms', label: 'Bedingungen', type: 'textarea' }, { name: 'validity', label: 'Laufzeit' }] },
+  { id: 'finance-note', name: 'Finanzbeleg', description: 'Zahlungsempfänger, Betrag, Positionen und Zahlungsziel.', kind: 'finance', accent: '#28705d', fields: [{ name: 'payee', label: 'Zahlungsempfänger' }, { name: 'amount', label: 'Gesamtbetrag', type: 'number' }, { name: 'currency', label: 'Währung / Einheit' }, { name: 'items', label: 'Positionen / Verwendungszweck', type: 'textarea' }, { name: 'dueDate', label: 'Zahlungsziel', type: 'date' }] },
+  { id: 'action-checklist', name: 'Massnahmen-Checkliste', description: 'Verantwortung, Frist und nachvollziehbare Aufgabenliste.', kind: 'checklist', accent: '#48724b', fields: [{ name: 'responsible', label: 'Verantwortlich' }, { name: 'dueDate', label: 'Abschlussfrist', type: 'date' }, { name: 'checklist', label: 'Massnahmen (eine pro Zeile)', type: 'textarea' }] },
+  { id: 'announcement', name: 'Offizielle Mitteilung', description: 'Zielgruppe, Gültigkeitsdatum und hervorgehobene Bekanntmachung.', kind: 'announcement', accent: '#275c91', fields: [{ name: 'audience', label: 'Zielgruppe / Verteiler' }, { name: 'effectiveDate', label: 'Gültig ab', type: 'date' }, { name: 'announcement', label: 'Mitteilung', type: 'textarea' }] },
+  { id: 'case-cover', name: 'Fall-Deckblatt', description: 'Aktenzeichen, Parteien, Verfahrensart und Status.', kind: 'case', accent: '#633f62', fields: [{ name: 'caseNumber', label: 'Aktenzeichen / Referenz' }, { name: 'parties', label: 'Parteien / Beteiligte', type: 'textarea' }, { name: 'caseType', label: 'Verfahrensart' }, { name: 'caseStatus', label: 'Bearbeitungsstatus' }] },
+  { id: 'training-record', name: 'Schulungsnachweis', description: 'Kurs, Teilnehmende, Dauer, Leitung und Ergebnis.', kind: 'training', accent: '#32727a', fields: [{ name: 'course', label: 'Schulung / Kurs' }, { name: 'participant', label: 'Teilnehmende Person' }, { name: 'trainer', label: 'Kursleitung' }, { name: 'duration', label: 'Dauer / Umfang' }, { name: 'outcome', label: 'Ergebnis / Kompetenznachweis', type: 'textarea' }] }
 ];
 
 db.viewRole = ['Tier 2', 'Tier 3', 'Tier 3 Manager'].includes(db.viewRole) ? db.viewRole : 'Tier 3 Manager';
@@ -865,9 +865,10 @@ function canOpenCaseFile(record) {
 }
 
 function invalidateCaseSignature(record) {
-  const invalidated = Boolean(record.caseSignature || record.signature);
+  const invalidated = Boolean(record.caseSignature || record.signature || record.quickDocument?.signature);
   delete record.caseSignature;
   delete record.signature;
+  if (record.quickDocument) delete record.quickDocument.signature;
   if (invalidated && record.status === 'Genehmigt') record.status = 'In Prüfung';
   return invalidated;
 }
@@ -953,25 +954,94 @@ function signCaseDocument(recordId, documentId = '') {
     if (!documentRecord) return toast('Das Akten-Dokument wurde nicht gefunden.');
     if (documentRecord.signature) return toast(`Dieses Dokument wurde bereits von ${documentRecord.signature.signedBy} unterschrieben.`);
     invalidateCaseSignature(record);
-    documentRecord.signature = { signedBy: 'Santo Barosa', signedAt };
+    documentRecord.signature = { signedBy: 'Santo Barbosa', signedAt };
     documentRecord.updated = signedAt;
     record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
-    record.caseJournal.push({ text: `Dokument unterschrieben: ${documentRecord.title} · Santo Barosa`, author: 'Santo Barosa', created: signedAt });
+    record.caseJournal.push({ text: `Dokument unterschrieben: ${documentRecord.title} · Santo Barbosa`, author: 'Santo Barbosa', created: signedAt });
   } else {
     const existingSignature = record.caseSignature || record.signature;
     if (existingSignature) return toast(`Diese Akte wurde bereits von ${existingSignature.signedBy} unterschrieben.`);
-    record.caseSignature = { signedBy: 'Santo Barosa', signedAt };
-    record.signature = { signedBy: 'Santo Barosa', signedAt };
+    record.caseSignature = { signedBy: 'Santo Barbosa', signedAt };
+    record.signature = { signedBy: 'Santo Barbosa', signedAt };
     record.status = 'Genehmigt';
     record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
-    record.caseJournal.push({ text: 'Gesamtakte unterschrieben und freigegeben: Santo Barosa', author: 'Santo Barosa', created: signedAt });
+    record.caseJournal.push({ text: 'Gesamtakte unterschrieben und freigegeben: Santo Barbosa', author: 'Santo Barbosa', created: signedAt });
   }
   record.updated = signedAt;
   window.save(documentId ? `Akten-Dokument unterschrieben: ${record.id}` : `Gesamtakte unterschrieben: ${record.id}`);
   if ($('modal').open) $('modal').close();
   if (current === 'case-file' && activeCaseFileId === record.id) renderCaseFilePage();
   else enhancedRender();
-  toast(documentId ? 'Dokument mit „Santo Barosa“ unterschrieben.' : 'Gesamtakte mit „Santo Barosa“ unterschrieben und freigegeben.');
+  toast(documentId ? 'Dokument mit „Santo Barbosa“ unterschrieben.' : 'Gesamtakte mit „Santo Barbosa“ unterschrieben und freigegeben.');
+}
+
+async function completeQuickDocumentReturn(recordId, withSignature) {
+  if (!tier3Manager()) return toast('Nur Tier-3-Manager dürfen Sofortdokumente zurücksenden.');
+  const record = db.records.find(item => item.id === recordId && item.module === 'applications' && item.type === 'Sofortdokument');
+  if (!record?.quickDocument) return toast('Das Sofortdokument wurde nicht gefunden.');
+
+  const previous = {
+    signature: record.signature,
+    quickDocumentSignature: record.quickDocument.signature,
+    status: record.status,
+    returnedAt: record.returnedAt,
+    returnedWithSignature: record.returnedWithSignature,
+    returnedBy: record.returnedBy,
+    updated: record.updated,
+    journal: Array.isArray(record.caseJournal) ? [...record.caseJournal] : record.caseJournal,
+    assignedTo: record.assignedTo,
+    assigneeName: record.assigneeName
+  };
+  const returnedAt = now();
+  const signature = withSignature ? { signedBy: 'Santo Barbosa', signedAt: returnedAt } : null;
+  if (signature) {
+    record.signature = signature;
+    record.quickDocument.signature = signature;
+  } else {
+    delete record.signature;
+    delete record.quickDocument.signature;
+  }
+  record.status = 'Zurückgegeben';
+  record.returnedAt = returnedAt;
+  record.returnedWithSignature = Boolean(signature);
+  record.returnedBy = 'Santo Barbosa';
+  record.updated = returnedAt;
+  record.quickDocument.content = record.documentContent || record.content || record.quickDocument.content || '';
+  record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+  record.caseJournal.push({
+    text: signature ? 'Sofortdokument mit Unterschrift Santo Barbosa zurückgesendet.' : 'Sofortdokument ohne Unterschrift zurückgesendet.',
+    author: 'Santo Barbosa',
+    created: returnedAt
+  });
+
+  if (window.returnQuickDocumentToSender) {
+    const saved = await window.returnQuickDocumentToSender(record.id);
+    if (!saved) {
+      if (previous.signature) record.signature = previous.signature;
+      else delete record.signature;
+      if (previous.quickDocumentSignature) record.quickDocument.signature = previous.quickDocumentSignature;
+      else delete record.quickDocument.signature;
+      record.status = previous.status;
+      record.returnedAt = previous.returnedAt;
+      record.returnedWithSignature = previous.returnedWithSignature;
+      record.returnedBy = previous.returnedBy;
+      record.updated = previous.updated;
+      record.caseJournal = previous.journal || [];
+      record.assignedTo = previous.assignedTo;
+      record.assigneeName = previous.assigneeName;
+      return;
+    }
+  } else {
+    record.assignedTo = null;
+    record.assigneeName = record.submittedBy || record.owner || '';
+    window.save(`Sofortdokument ${signature ? 'unterschrieben und ' : ''}zurückgesendet: ${record.id}`);
+  }
+
+  if (current === 'case-file') await renderCaseFilePage();
+  else enhancedRender();
+  toast(signature
+    ? 'Dokument wurde mit der Unterschrift „Santo Barbosa“ zurückgesendet.'
+    : 'Dokument wurde ohne Unterschrift zurückgesendet.');
 }
 
 function openCaseFile(id) {
@@ -1014,13 +1084,16 @@ async function renderCaseFilePage() {
   const attachments = Array.isArray(record.attachments) ? record.attachments : [];
   const journal = Array.isArray(record.caseJournal) ? [...record.caseJournal].reverse() : [];
   const caseSignature = record.caseSignature || record.signature;
-  const signatureAction = canManage
+  const signatureAction = canManage && record.type !== 'Sofortdokument'
     ? caseSignature
       ? `<button type="button" class="signature-complete" disabled>✓ Gesamtakte unterschrieben · ${esc(caseSignature.signedBy)}</button>`
-      : `<button type="button" class="primary" onclick="signCaseDocument('${record.id}')">Gesamtakte unterschreiben · Santo Barosa</button>`
+      : `<button type="button" class="primary" onclick="signCaseDocument('${record.id}')">Gesamtakte unterschreiben · Santo Barbosa</button>`
+    : '';
+  const quickDocumentReturnPanel = canManage && record.type === 'Sofortdokument'
+    ? `<section class="panel quick-document-return"><h2>Dokument zurücksenden</h2><p class="muted">Gewählte Versandart: <strong>${esc(record.transferModeLabel || 'Zur Prüfung')}</strong>. Du kannst das Ergebnis mit oder ohne Namensunterschrift an die einreichende Person zurückgeben.</p><div class="actions"><button type="button" onclick="previewQuickDocument('${record.id}')">Dokument / PDF prüfen</button><button type="button" onclick="completeQuickDocumentReturn('${record.id}',false)">Ohne Unterschrift zurücksenden</button><button type="button" class="primary" onclick="completeQuickDocumentReturn('${record.id}',true)">Mit Unterschrift zurücksenden · Santo Barbosa</button></div></section>`
     : '';
   const caseDocuments = Array.isArray(record.caseDocuments) ? record.caseDocuments : [];
-  const documentsPanel = `<section class="panel"><div class="toolbar"><div><h2>Akten-Dokumente <span class="tag">${caseDocuments.length}</span></h2><p class="muted">Erstelle einzelne Dokumente und unterschreibe sie unabhängig von der Gesamtakte.</p></div><button class="primary" type="button" onclick="createCaseDocument('${record.id}')">+ Dokument erstellen</button></div>${caseDocuments.length ? `<div class="case-file-documents">${caseDocuments.map(documentRecord => `<article class="case-file-document"><div class="case-file-document-heading"><div><strong>${esc(documentRecord.title)}</strong><span class="muted">${esc(documentRecord.id)} · ${esc(documentRecord.createdBy || 'Unbekannt')} · ${esc(documentRecord.created ? new Date(documentRecord.created).toLocaleDateString('de-DE') : '—')}</span></div>${documentRecord.signature ? `<button type="button" class="signature-complete" disabled>✓ Unterschrieben · ${esc(documentRecord.signature.signedBy)}</button>` : canManage ? `<button type="button" class="primary" onclick="signCaseDocument('${record.id}','${documentRecord.id}')">Dokument unterschreiben · Santo Barosa</button>` : '<span class="muted">Noch nicht unterschrieben</span>'}</div><div class="case-file-document-content">${esc(documentRecord.content || '')}</div><div class="actions"><button type="button" onclick="editCaseDocument('${record.id}','${documentRecord.id}')">Bearbeiten</button><button type="button" onclick="downloadCaseDossierPdf('${record.id}','${documentRecord.id}')">Einzel-PDF herunterladen</button></div></article>`).join('')}</div>` : '<p class="muted">Noch keine separaten Dokumente in dieser Akte angelegt.</p>'}</section>`;
+  const documentsPanel = `<section class="panel"><div class="toolbar"><div><h2>Akten-Dokumente <span class="tag">${caseDocuments.length}</span></h2><p class="muted">Erstelle einzelne Dokumente und unterschreibe sie unabhängig von der Gesamtakte.</p></div><button class="primary" type="button" onclick="createCaseDocument('${record.id}')">+ Dokument erstellen</button></div>${caseDocuments.length ? `<div class="case-file-documents">${caseDocuments.map(documentRecord => `<article class="case-file-document"><div class="case-file-document-heading"><div><strong>${esc(documentRecord.title)}</strong><span class="muted">${esc(documentRecord.id)} · ${esc(documentRecord.createdBy || 'Unbekannt')} · ${esc(documentRecord.created ? new Date(documentRecord.created).toLocaleDateString('de-DE') : '—')}</span></div>${documentRecord.signature ? `<button type="button" class="signature-complete" disabled>✓ Unterschrieben · ${esc(documentRecord.signature.signedBy)}</button>` : canManage ? `<button type="button" class="primary" onclick="signCaseDocument('${record.id}','${documentRecord.id}')">Dokument unterschreiben · Santo Barbosa</button>` : '<span class="muted">Noch nicht unterschrieben</span>'}</div><div class="case-file-document-content">${esc(documentRecord.content || '')}</div><div class="actions"><button type="button" onclick="editCaseDocument('${record.id}','${documentRecord.id}')">Bearbeiten</button><button type="button" onclick="downloadCaseDossierPdf('${record.id}','${documentRecord.id}')">Einzel-PDF herunterladen</button></div></article>`).join('')}</div>` : '<p class="muted">Noch keine separaten Dokumente in dieser Akte angelegt.</p>'}</section>`;
   const fields = [
     ['Eingereichtes Dokument', record.documentContent || record.content || ''],
     ['Antrag / Sachverhalt', record.notes || record.content || ''],
@@ -1032,6 +1105,7 @@ async function renderCaseFilePage() {
   $('app').innerHTML = heading('Bearbeitungsakte', `${record.title} · ${record.id} · ${record.processName || record.type || 'Anfrage'}`,
     `<button onclick="closeCaseFile()">Zur Übersicht</button><button onclick="downloadCaseDossierPdf('${record.id}')">Gesamtakte als PDF</button>${signatureAction}`)
     + `<div class="case-file-summary"><div class="case-file-mark"><span>IMS</span><strong>${esc(record.id)}</strong></div><div><span class="muted">Eingereicht von</span><strong>${esc(record.submittedBy || record.owner || 'Unbekannt')}</strong></div><div><span class="muted">Status</span><strong>${esc(record.status || 'Offen')}</strong></div><div><span class="muted">Zuständig</span><strong>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</strong></div><div><span class="muted">Eingang</span><strong>${esc(record.created ? new Date(record.created).toLocaleString('de-DE') : '—')}</strong></div><div><span class="muted">Freigabe</span><strong>${esc(caseSignature?.signedBy || 'Noch nicht unterschrieben')}</strong></div></div>`
+    + quickDocumentReturnPanel
     + (canManage ? `<section class="panel"><div class="toolbar"><div><h2>Akte zuweisen</h2><p class="muted">Zugewiesene Tier-2- und Tier-3-Mitarbeitende können die Akte öffnen, bearbeiten und ergänzen.</p></div></div>${workerError ? `<p class="notice">Mitarbeitende konnten nicht geladen werden: ${esc(workerError)}</p>` : `<div class="case-file-assign"><select id="caseFileAssignee" aria-label="Mitarbeiter auswählen"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${esc(worker.id)}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)} · ${worker.role === 'tier2' ? 'Tier 2' : 'Tier 3'}</option>`).join('')}</select><button class="primary" onclick="assignCaseFile('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button class="danger" onclick="releaseCaseFile('${record.id}')">Zuweisung lösen</button>` : ''}</div>`}</section>` : '')
     + `<section class="panel"><div class="toolbar"><div><h2>Akteninhalt</h2><p class="muted">Bearbeitungsvermerke und Ergänzungen werden mit der Akte synchronisiert.</p></div></div><form id="caseFileForm" class="case-file-form"><label class="wide">Titel<input name="title" value="${esc(record.title || '')}" required></label>${fields.map(([label, value], index) => `<label class="wide">${label}<textarea name="${['documentContent', 'notes', 'parties', 'caseContent', 'analysis', 'decision'][index]}">${esc(value)}</textarea></label>`).join('')}<label>Frist<input name="due" type="date" value="${esc(record.due || '')}"></label><label>Status<select name="status">${allowedStatuses.map(status => `<option ${record.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label><div class="actions wide"><button class="primary" type="submit">Akteninhalt speichern</button></div></form></section>`
     + `<section class="panel"><div class="toolbar"><div><h2>Anlagen <span class="tag">${attachments.length}</span></h2><p class="muted">Eingereichte Originale und ergänzende PDF-Unterlagen.</p></div><label class="case-file-upload">+ PDF zur Akte<input id="caseFileUploads" type="file" accept="application/pdf,.pdf" multiple hidden></label></div><div class="case-file-attachments">${attachments.map((attachment, index) => `<div class="case-file-attachment"><div><strong>${esc(attachment.name)}</strong><span class="muted">${esc(attachment.uploadedAt ? new Date(attachment.uploadedAt).toLocaleString('de-DE') : 'PDF-Anlage')} · ${(Number(attachment.size || 0) / 1024 / 1024).toFixed(2)} MB</span></div><button onclick="openSubmissionPdf('${record.id}',${index})">Öffnen</button></div>`).join('') || '<p class="muted">Noch keine PDF-Anlagen.</p>'}</div></section>`
@@ -1048,6 +1122,11 @@ async function renderCaseFilePage() {
     const signatureInvalidated = documentChanged && invalidateCaseSignature(record);
     Object.assign(record, values, { updated: now() });
     if (record.type === 'Formulareingabe') record.content = values.documentContent;
+    if (record.type === 'Sofortdokument' && record.quickDocument) {
+      record.quickDocument.title = values.title || record.quickDocument.title;
+      record.quickDocument.content = values.documentContent || '';
+      record.content = values.documentContent || '';
+    }
     if (signatureInvalidated && record.status === 'Genehmigt') record.status = 'In Prüfung';
     window.save(`Akte aktualisiert: ${record.id}`);
     toast(signatureInvalidated
@@ -1102,12 +1181,34 @@ function processSubmissionReviewPanel() {
     record.module === 'applications' && record.type === 'Formulareingabe' &&
     (tier3Manager() || window.isRemoteRecordOwner?.(record.id) || window.isRemoteAssignedRecord?.(record.id))
   ).sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
-  return `<div class="panel"><h2>Prozessformular-Einreichungen</h2><p class="muted">Tier-2- und Tier-3-Einreichungen erscheinen hier als Anfrage. Für die Leitung und zuständige Mitarbeitende öffnet sich die vollständige Bearbeitungsakte.</p>${submissions.length ? `<div class="tablewrap"><table><thead><tr><th>Einreichung</th><th>Prozess</th><th>Status</th><th>Anlagen</th><th>Aktionen</th></tr></thead><tbody>${submissions.map(record => `<tr><td>${esc(record.title)}<br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.processName || record.processId || '—')}</td><td>${tag(record.status)}</td><td>${record.attachments?.length || 0}</td><td>${canOpenCaseFile(record) ? `<button class="primary" onclick="openCaseFile('${record.id}')">Akte öffnen</button>` : `<button onclick="edit('${record.id}')">Meine Anfrage bearbeiten</button>`} <button onclick="previewProcessSubmission('${record.id}')">Anfrage ansehen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine zugänglichen Prozesseinreichungen vorhanden.</p>'}</div>`;
+  const quickSubmissions = db.records.filter(record =>
+    record.module === 'applications' && record.type === 'Sofortdokument' &&
+    (tier3Manager() || window.isRemoteRecordOwner?.(record.id) ||
+      window.isRemoteAssignedRecord?.(record.id) ||
+      (!window.isSupabaseAuthenticated?.() && record.owner === db.profile))
+  ).sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+  return `<div class="panel"><h2>Sofortdokumente zur Prüfung / Unterschrift</h2><p class="muted">Hier erscheinen eingereichte Sofortdokumente samt gewählter Versandart. Tier-3-Manager können die vollständige Akte öffnen und das Dokument mit oder ohne Unterschrift zurücksenden.</p>${quickSubmissions.length ? `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Versandart</th><th>Status</th><th>Eingereicht von</th><th>Aktionen</th></tr></thead><tbody>${quickSubmissions.map(record => {
+    const canManage = tier3Manager();
+    const canWork = canManage || window.isRemoteAssignedRecord?.(record.id);
+    const action = canWork
+      ? `<button class="primary" onclick="openCaseFile('${record.id}')">Akte öffnen</button>`
+      : `<button class="primary" onclick="previewQuickDocument('${record.id}')">Dokument öffnen</button>`;
+    const returnStatus = record.returnedAt
+      ? `<br><span class="muted">Zurückgesendet ${record.returnedWithSignature ? 'mit Unterschrift' : 'ohne Unterschrift'}</span>`
+      : record.signature ? `<br><span class="muted">Unterschrieben von ${esc(record.signature.signedBy)}</span>` : '';
+    return `<tr><td><strong>${esc(record.title)}</strong><br><span class="muted">${esc(record.id)} · ${esc(quickLayout(record.quickDocument?.layoutId)?.name || 'Dokument')}</span></td><td>${esc(record.transferModeLabel || 'Zur Prüfung')}</td><td>${tag(record.status)}${returnStatus}</td><td>${esc(record.submittedBy || record.owner || '—')}</td><td>${action} <button onclick="previewQuickDocument('${record.id}')">PDF-Vorschau</button></td></tr>`;
+  }).join('')}</tbody></table></div>` : '<p class="muted">Noch keine zugänglichen Sofortdokumente eingereicht.</p>'}</div>`
+    + `<div class="panel"><h2>Prozessformular-Einreichungen</h2><p class="muted">Tier-2- und Tier-3-Einreichungen erscheinen hier als Anfrage. Für die Leitung und zuständige Mitarbeitende öffnet sich die vollständige Bearbeitungsakte.</p>${submissions.length ? `<div class="tablewrap"><table><thead><tr><th>Einreichung</th><th>Prozess</th><th>Status</th><th>Anlagen</th><th>Aktionen</th></tr></thead><tbody>${submissions.map(record => `<tr><td>${esc(record.title)}<br><span class="muted">${esc(record.id)}</span></td><td>${esc(record.processName || record.processId || '—')}</td><td>${tag(record.status)}</td><td>${record.attachments?.length || 0}</td><td>${canOpenCaseFile(record) ? `<button class="primary" onclick="openCaseFile('${record.id}')">Akte öffnen</button>` : `<button onclick="edit('${record.id}')">Meine Anfrage bearbeiten</button>`} <button onclick="previewProcessSubmission('${record.id}')">Anfrage ansehen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine zugänglichen Prozesseinreichungen vorhanden.</p>'}</div>`;
 }
 
 function enhancedEdit(id, module) {
   const existingRecord = db.records.find(record => record.id === id);
   const targetModule = existingRecord?.module || module;
+  if (existingRecord?.type === 'Sofortdokument') {
+    if (tier3Manager() || window.isRemoteAssignedRecord?.(id)) openCaseFile(id);
+    else previewQuickDocument(id);
+    return;
+  }
   if (!tier3Manager() && ['processes', 'guidelines'].includes(targetModule)) {
     toast('Prozesse und Richtlinien können nur Tier-3-Manager bearbeiten.');
     return;
@@ -1494,6 +1595,20 @@ function quickLayoutSvg(layoutId) {
   if (layout.kind === 'minutes') detail = '<circle cx="23" cy="55" r="5" fill="#dddaf0"/><path d="M36 53h76M36 59h61" stroke="#d9e1eb" stroke-width="3"/><circle cx="23" cy="79" r="5" fill="#dddaf0"/><path d="M36 77h72M36 83h58" stroke="#d9e1eb" stroke-width="3"/><circle cx="23" cy="103" r="5" fill="#dddaf0"/><path d="M36 101h76M36 107h65" stroke="#d9e1eb" stroke-width="3"/><rect x="17" y="122" width="102" height="17" fill="#f3f1fa"/>';
   if (layout.kind === 'case' || layout.kind === 'report' || layout.kind === 'audit') detail = '<rect x="17" y="47" width="102" height="21" rx="2" fill="#f1f3f6"/><path d="M23 54h38M23 61h78M17 79h102M17 89h92M17 99h97" stroke="#d8e0e9" stroke-width="3"/><rect x="17" y="111" width="102" height="25" fill="#f8f9fb" stroke="#e1e6ec"/><path d="M23 119h48M23 127h82" stroke="#d8e0e9" stroke-width="3"/>';
   if (layout.kind === 'agreement' || layout.kind === 'training') detail = '<rect x="17" y="48" width="102" height="4" rx="2" fill="#d9e1eb"/><rect x="17" y="62" width="93" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="71" width="98" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="80" width="84" height="3" rx="1.5" fill="#e5eaf0"/><rect x="17" y="105" width="42" height="22" rx="2" fill="#f3f6fa"/><rect x="76" y="105" width="42" height="22" rx="2" fill="#f3f6fa"/><path d="M19 143h39M78 143h39" stroke="#c7d1dc" stroke-width="2"/>';
+  if (layout.kind === 'letter') detail = '<rect x="17" y="43" width="62" height="3" fill="#d9e1eb"/><rect x="17" y="53" width="45" height="15" rx="2" fill="#f1f4f8"/><rect x="76" y="80" width="43" height="4" fill="#d5dde6"/><rect x="17" y="91" width="102" height="3" fill="#e5eaf0"/><rect x="17" y="101" width="95" height="3" fill="#e5eaf0"/><rect x="17" y="111" width="102" height="3" fill="#e5eaf0"/><path d="M17 137h48" stroke="#b8c5d4" stroke-width="2"/>';
+  if (layout.kind === 'application') detail = '<rect x="17" y="43" width="102" height="13" rx="2" fill="#eaf0f6"/><rect x="17" y="66" width="102" height="22" rx="2" fill="#f5f8fb" stroke="#d7e0eb"/><rect x="17" y="96" width="102" height="32" rx="2" fill="#f5f8fb" stroke="#d7e0eb"/><path d="M23 74h42M23 81h82M23 104h51M23 112h78M23 120h62" stroke="#bdcbd9" stroke-width="2"/>';
+  if (layout.kind === 'decision') detail = '<rect x="17" y="43" width="102" height="24" rx="2" fill="#f0f1f4"/><rect x="23" y="50" width="55" height="3" fill="#b9c1cc"/><rect x="23" y="57" width="82" height="3" fill="#d1d6de"/><rect x="17" y="77" width="102" height="30" rx="2" fill="#edf2f7"/><path d="M24 86h68M24 94h87M24 101h55M17 126h102" stroke="#bdc7d3" stroke-width="2"/>';
+  if (layout.kind === 'memo') detail = '<rect x="17" y="43" width="102" height="27" rx="2" fill="#edf2f5"/><path d="M23 51h34M23 59h70M23 66h52M17 81h102M17 91h93M17 101h98M17 111h83" stroke="#c8d3dc" stroke-width="2"/><rect x="17" y="125" width="35" height="8" rx="2" fill="#e6edf1"/>';
+  if (layout.kind === 'report') detail = '<rect x="17" y="43" width="102" height="18" fill="#f4ecea"/><circle cx="24" cy="74" r="4" fill="#d8a39c"/><path d="M24 78v32M34 73h79M34 82h69M34 94h80M34 103h63M17 120h102M17 129h90" stroke="#d7c6c3" stroke-width="2"/>';
+  if (layout.kind === 'minutes') detail = '<rect x="17" y="43" width="102" height="16" fill="#f0eef7"/><circle cx="24" cy="73" r="4" fill="#b8b2d0"/><path d="M35 72h76M35 79h59" stroke="#d0ccdf" stroke-width="2"/><circle cx="24" cy="96" r="4" fill="#b8b2d0"/><path d="M35 95h76M35 102h65" stroke="#d0ccdf" stroke-width="2"/><rect x="17" y="114" width="102" height="19" fill="#f7f6fa"/>';
+  if (layout.kind === 'audit') detail = '<rect x="17" y="43" width="102" height="18" fill="#f1eee8"/><rect x="17" y="70" width="33" height="25" fill="#f7f5f0" stroke="#ded8ca"/><rect x="57" y="70" width="62" height="25" fill="#faf9f6" stroke="#ded8ca"/><rect x="17" y="103" width="102" height="28" fill="#f7f5f0" stroke="#ded8ca"/><path d="M22 78h21M62 78h45M22 86h23M62 86h49M22 111h76M22 119h84" stroke="#cfc8b7" stroke-width="2"/>';
+  if (layout.kind === 'certificate') detail = '<rect x="11" y="22" width="114" height="143" rx="4" fill="#fffdf7" stroke="#c6a85c" stroke-width="2"/><circle cx="68" cy="76" r="16" fill="#f7efdb" stroke="#c6a85c" stroke-width="2"/><path d="M39 103h58M32 113h72M42 124h52M50 145h36" stroke="#d7c58d" stroke-width="3"/>';
+  if (layout.kind === 'agreement') detail = '<rect x="17" y="43" width="102" height="18" fill="#edf1f5"/><path d="M17 72h102M17 81h92M17 90h98M17 99h82" stroke="#d5dde5" stroke-width="2"/><rect x="17" y="111" width="45" height="24" fill="#f5f7f9" stroke="#cbd5df"/><rect x="74" y="111" width="45" height="24" fill="#f5f7f9" stroke="#cbd5df"/>';
+  if (layout.kind === 'finance') detail = '<rect x="17" y="43" width="102" height="32" rx="3" fill="#eaf4ef"/><path d="M24 52h31M24 61h43M80 53h31M17 84h102M17 93h102M17 102h102M17 111h102" stroke="#bfd7ca" stroke-width="2"/><path d="M17 84v34M68 84v34M99 84v34M119 84v34" stroke="#bfd7ca" stroke-width="1"/>';
+  if (layout.kind === 'checklist') detail = '<rect x="17" y="43" width="102" height="17" fill="#edf4ed"/><rect x="19" y="68" width="9" height="9" fill="#fff" stroke="#8ba58d"/><path d="M35 72h74" stroke="#d0dbd0" stroke-width="2"/><rect x="19" y="85" width="9" height="9" fill="#fff" stroke="#8ba58d"/><path d="M35 89h67" stroke="#d0dbd0" stroke-width="2"/><rect x="19" y="102" width="9" height="9" fill="#fff" stroke="#8ba58d"/><path d="M35 106h75M17 122h102" stroke="#d0dbd0" stroke-width="2"/>';
+  if (layout.kind === 'announcement') detail = '<rect x="11" y="39" width="114" height="38" rx="3" fill="#eaf0f8"/><rect x="21" y="50" width="55" height="4" fill="#a9bbd0"/><rect x="21" y="60" width="85" height="3" fill="#c6d1de"/><path d="M17 91h102M17 101h92M17 111h98M17 121h75" stroke="#d9e1eb" stroke-width="2"/>';
+  if (layout.kind === 'case') detail = '<rect x="17" y="43" width="102" height="33" fill="#f3eef3" stroke="#ddd0dc"/><path d="M24 51h46M24 59h82M24 68h62M17 86h102M17 96h92M17 106h98" stroke="#d6cad5" stroke-width="2"/><rect x="17" y="117" width="102" height="18" fill="#f8f6f8"/>';
+  if (layout.kind === 'training') detail = '<circle cx="68" cy="60" r="15" fill="#e7f2f2" stroke="#7eaeb0" stroke-width="2"/><path d="M59 60l6 6 13-14" fill="none" stroke="#4d8588" stroke-width="3"/><rect x="23" y="85" width="90" height="18" fill="#edf5f5"/><path d="M30 93h75M24 115h88M35 125h66M50 145h36" stroke="#c5dcdc" stroke-width="2"/>';
   return `<svg viewBox="0 0 136 178" role="img" aria-label="Layoutvorschau: ${esc(layout.name)}" class="layout-thumbnail"><rect x="3" y="3" width="130" height="172" rx="5" fill="#fff" stroke="#d7dee8"/><rect x="3" y="3" width="130" height="8" rx="4" fill="${layout.accent}"/><rect x="16" y="22" width="30" height="10" rx="2" fill="#e8edf3"/><rect x="91" y="22" width="27" height="7" rx="2" fill="#f1f4f7"/>${detail}<path d="M17 159h102" stroke="${layout.accent}" stroke-opacity=".35" stroke-width="2"/></svg>`;
 }
 
@@ -1501,19 +1616,41 @@ function quickDocumentCss() {
   return `.quick-document{--accent:#18365d;background:#fff;color:#1b2737;box-sizing:border-box;width:min(100%,800px);min-height:820px;margin:0 auto;padding:54px 60px;font:14px/1.65 Arial,sans-serif;border-top:9px solid var(--accent);box-shadow:0 6px 24px #17263a1c}.quick-document *{box-sizing:border-box}.quick-document .qd-brand{display:flex;justify-content:space-between;align-items:center;color:#526174;font-size:11px;letter-spacing:1px;text-transform:uppercase;border-bottom:1px solid #dfe5ec;padding-bottom:14px}.quick-document .qd-mark{font-size:20px;font-weight:800;color:var(--accent);letter-spacing:2px}.quick-document h1{font-size:25px;line-height:1.2;color:#1b2737;margin:30px 0 20px}.quick-document .qd-category{color:var(--accent);font-size:11px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase}.quick-document .qd-meta{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:15px;background:#f4f6f9;margin:20px 0}.quick-document .qd-meta span{display:block;color:#758194;font-size:10px;text-transform:uppercase}.quick-document .qd-content{white-space:pre-wrap;min-height:250px;margin-top:24px}.quick-document .qd-signatures{display:flex;gap:40px;margin-top:65px}.quick-document .qd-signatures div{flex:1;border-top:1px solid #9aa7b6;padding-top:8px;color:#667487;font-size:11px}.quick-document footer{margin-top:42px;padding-top:12px;border-top:1px solid #dfe5ec;color:#718096;font-size:10px;display:flex;justify-content:space-between}.quick-document.layout-certificate{border:6px double var(--accent);text-align:center;padding:64px}.quick-document.layout-certificate .qd-meta{display:block;background:transparent}.quick-document.layout-certificate .qd-title{font:30px Georgia,serif}.quick-document.layout-certificate .qd-content{min-height:160px}.quick-document.layout-memo .qd-meta,.quick-document.layout-announcement .qd-meta{border-left:5px solid var(--accent)}.quick-document.layout-case .qd-meta,.quick-document.layout-audit .qd-meta{border:1px solid #dfe5ec;background:#fff}.quick-document.layout-checklist .qd-content{border-left:3px solid var(--accent);padding-left:18px}.quick-document.layout-table .qd-content,.quick-document.layout-finance .qd-content{border:1px solid #dfe5ec;padding:18px}.quick-document.layout-minutes h1{border-bottom:3px solid var(--accent);padding-bottom:12px}@media print{.quick-document{width:auto;min-height:250mm;margin:0;padding:16mm;box-shadow:none}.quick-document.layout-certificate{padding:20mm}.quick-document .qd-content{min-height:120mm}}`;
 }
 
+const baseQuickDocumentCss = quickDocumentCss;
+quickDocumentCss = () => baseQuickDocumentCss() + `.quick-document .qd-field-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:20px 0}.quick-document .qd-field{min-height:58px;padding:10px 12px;border:1px solid #dfe5ec;overflow-wrap:anywhere}.quick-document .qd-field:nth-child(odd){background:#f7f9fb}.quick-document .qd-field strong{display:block;margin-bottom:4px;color:#667487;font-size:9px;letter-spacing:.08em;text-transform:uppercase}.quick-document .qd-field-wide{grid-column:1/-1}.quick-document .qd-content{padding:16px;border-top:1px solid #dfe5ec}.quick-document .qd-signed{display:grid;gap:5px;max-width:290px;margin:44px 0 0 auto;padding:14px 0 0;border-top:1px solid #9aa7b6;color:#526174;font-size:11px}.quick-document .qd-signature-script{font:italic 30px cursive;color:#18365d}.quick-document .qd-signed small{color:#718096}.quick-document.layout-letter{border-top:0}.quick-document.layout-letter .qd-brand{padding:18px;background:#f4f6f9;border-bottom:3px solid var(--accent)}.quick-document.layout-letter .qd-category{margin-top:35px}.quick-document.layout-letter .qd-meta{margin-top:24px;background:#fff;border-left:3px solid var(--accent)}.quick-document.layout-letter .qd-field-list{grid-template-columns:1fr}.quick-document.layout-application{border-left:14px solid var(--accent);border-top:0}.quick-document.layout-application h1{padding-bottom:14px;border-bottom:2px solid #e6ebf0}.quick-document.layout-application .qd-field{border-left:4px solid var(--accent);margin-bottom:8px;background:#f6f8fb}.quick-document.layout-decision{border-top:18px solid #343d51}.quick-document.layout-decision .qd-category{padding:8px 12px;background:#eef0f4;color:#343d51}.quick-document.layout-decision h1{font-family:Georgia,serif;font-size:32px}.quick-document.layout-decision .qd-field-list{grid-template-columns:1fr}.quick-document.layout-decision .qd-field:first-child{background:#f1f3f6;border:2px solid var(--accent);font-weight:700}.quick-document.layout-memo{border-top:0;border-left:12px solid var(--accent);padding-top:34px}.quick-document.layout-memo .qd-meta{border-left:0;border-bottom:2px solid var(--accent)}.quick-document.layout-memo .qd-field-list{grid-template-columns:1fr 1fr}.quick-document.layout-report{border-top:14px solid #273547}.quick-document.layout-report .qd-category{color:#a3483f}.quick-document.layout-report .qd-field-list{grid-template-columns:1fr}.quick-document.layout-report .qd-field{border:0;border-left:3px solid #d4a19b;margin:0 0 10px;background:#fbf6f5}.quick-document.layout-table .qd-brand{padding:12px 16px;background:#e9f2ee;color:#315b4a}.quick-document.layout-table .qd-field-list{grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #b9d1c5}.quick-document.layout-table .qd-field{border-color:#d2e0d8}.quick-document.layout-table .qd-field:nth-child(odd){background:#eef5f1}.quick-document.layout-minutes{border-top:0}.quick-document.layout-minutes .qd-brand{border-bottom:4px double var(--accent)}.quick-document.layout-minutes .qd-field-list{grid-template-columns:1fr}.quick-document.layout-minutes .qd-field{border:0;border-bottom:1px solid #ddd9e8;padding-left:34px;position:relative}.quick-document.layout-minutes .qd-field:before{content:'•';position:absolute;left:12px;color:var(--accent);font-size:18px}.quick-document.layout-audit{border-top:14px solid #665634}.quick-document.layout-audit .qd-meta{border:1px solid #d9d2c3;background:#f7f5f0}.quick-document.layout-audit .qd-field-list{grid-template-columns:1fr 2fr}.quick-document.layout-audit .qd-field{background:#faf9f6;border-color:#e4dfd4}.quick-document.layout-certificate{background:linear-gradient(135deg,#fffdf7,#f8f2df);outline:1px solid #c6a85c;outline-offset:-18px}.quick-document.layout-certificate .qd-brand{justify-content:center;border:0}.quick-document.layout-certificate .qd-field-list{grid-template-columns:1fr;text-align:center}.quick-document.layout-certificate .qd-field{border:0;background:transparent}.quick-document.layout-agreement{border-top:0;border-left:5px double var(--accent);border-right:5px double var(--accent)}.quick-document.layout-agreement .qd-field-list{grid-template-columns:1fr}.quick-document.layout-agreement .qd-field{border:0;border-bottom:1px solid #bbc6d0;background:transparent}.quick-document.layout-finance .qd-brand{border-bottom:2px solid #b6d2c3}.quick-document.layout-finance .qd-meta{background:#eaf4ef;border:1px solid #b9d5c7}.quick-document.layout-finance .qd-field-list{grid-template-columns:1fr 1fr}.quick-document.layout-finance .qd-field{background:#f2f8f4;border-color:#d3e4da}.quick-document.layout-checklist .qd-field-list{grid-template-columns:1fr}.quick-document.layout-checklist .qd-field{border:0;border-bottom:1px solid #d6e0d5;background:#f5f8f4;padding:14px 16px}.quick-document.layout-checklist .qd-field:before{content:'☐';float:left;margin-right:10px;color:var(--accent)}.quick-document.layout-announcement{border-top:0;padding-top:28px}.quick-document.layout-announcement .qd-category{display:inline-block;padding:6px 10px;background:var(--accent);color:#fff}.quick-document.layout-announcement h1{padding:20px;background:#edf2f8;border-left:8px solid var(--accent);font-size:32px}.quick-document.layout-announcement .qd-field-list{grid-template-columns:1fr}.quick-document.layout-case{border-top:0;padding-top:24px}.quick-document.layout-case .qd-brand{padding:12px;background:#f3eef3;border-left:8px solid var(--accent)}.quick-document.layout-case .qd-meta{border:1px solid #ddd0dc;background:#faf7fa}.quick-document.layout-case .qd-field-list{grid-template-columns:repeat(2,minmax(0,1fr))}.quick-document.layout-training{border-top:0;text-align:center;background:linear-gradient(180deg,#f3f9f9,#fff 40%)}.quick-document.layout-training .qd-brand{justify-content:center}.quick-document.layout-training .qd-field-list{grid-template-columns:repeat(2,minmax(0,1fr));text-align:left}.quick-document.layout-training .qd-field{background:#f4f9f9;border-color:#d0e3e3}@media(max-width:600px){.quick-document .qd-field-list,.quick-document.layout-audit .qd-field-list{grid-template-columns:1fr}.quick-document{padding:26px 18px;min-height:0}}@media print{.quick-document .qd-signed{break-inside:avoid}.quick-document.layout-certificate{outline-offset:-12mm}}`;
+
 function quickDocumentMarkup(documentRecord) {
-  const layout = quickLayout(documentRecord.layoutId) || quickLayouts[0];
-  return `<article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1 class="${layout.kind === 'certificate' ? 'qd-title' : ''}">${esc(documentRecord.title)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>${esc(documentRecord.recipient || '—')}</div><div><span>Referenz</span>${esc(documentRecord.reference || '—')}</div><div><span>Datum</span>${esc(documentRecord.date || today())}</div><div><span>Erstellt von</span>${esc(documentRecord.createdBy || db.viewRole)}</div></div><div class="qd-content">${esc(documentRecord.content || '')}</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>${esc(documentRecord.id)}</span><span>Offizielles Sofortdokument · ${esc(layout.name)}</span></footer></article>`;
+  const source = documentRecord.quickDocument || documentRecord;
+  const layout = quickLayout(source.layoutId) || quickLayouts[0];
+  const fieldValues = source.layoutFields || {};
+  const signature = documentRecord.signature || source.signature;
+  const fieldsMarkup = layout.fields.map(field => {
+    const value = fieldValues[field.name];
+    return value ? `<div class="qd-field ${field.type === 'textarea' ? 'qd-field-wide' : ''}"><strong>${esc(field.label)}</strong>${esc(value)}</div>` : '';
+  }).join('');
+  const signedMarkup = signature
+    ? `<div class="qd-signed"><span class="qd-signature-script">${esc(signature.signedBy)}</span><strong>Unterschrieben</strong><small>${esc(new Date(signature.signedAt).toLocaleString('de-DE'))}</small></div>`
+    : '<div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div>';
+  return `<article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1 class="${layout.kind === 'certificate' ? 'qd-title' : ''}">${esc(source.title)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>${esc(source.recipient || '—')}</div><div><span>Referenz</span>${esc(source.reference || documentRecord.id)}</div><div><span>Datum</span>${esc(source.date || today())}</div><div><span>Erstellt von</span>${esc(source.createdBy || db.viewRole)}</div></div>${fieldsMarkup ? `<div class="qd-field-list">${fieldsMarkup}</div>` : ''}<div class="qd-content">${esc(source.content || '')}</div>${signedMarkup}<footer><span>${esc(source.id)}</span><span>${documentRecord.id !== source.id ? `Application Center · ${esc(documentRecord.id)}` : ''} · ${esc(layout.name)}</span></footer></article>`;
 }
 
 function renderQuickDocsPage() {
   const history = [...(db.quickdocs || [])].sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
-  $('app').innerHTML = heading('Sofortdokumente', 'Direkt formatierte Dokumente erstellen – unabhängig von der Tier-3-Prüfung')
-    + '<div class="notice">Dieser Schnellweg erstellt ein eigenständiges Dokument mit sofortiger Vorschau. Es wird nicht als Antrag zur Tier-3-Prüfung eingereicht. Für offizielle Einreichungen nutze weiterhin Dokumente, Anträge oder Prozessformulare.</div>'
-    + (selectedQuickLayout ? quickDocumentComposer() : `<div class="panel"><div class="toolbar"><div><h2>Layout auswählen</h2><p class="muted">15 professionelle PDF-Layouts – Vorschau öffnen oder direkt verwenden.</p></div></div><div class="quick-layout-grid">${quickLayouts.map(layout => `<div class="panel quick-layout-card"><button class="layout-image-button" title="Vorschau ${esc(layout.name)}" onclick="previewQuickLayout('${layout.id}')">${quickLayoutSvg(layout.id)}</button><h3>${esc(layout.name)}</h3><p class="muted">${esc(layout.description)}</p><div class="actions"><button onclick="previewQuickLayout('${layout.id}')">Vorschau</button><button class="primary" onclick="selectQuickLayout('${layout.id}')">Layout wählen</button></div></div>`).join('')}</div></div>`)
-    + `<div class="panel"><h2>Zuletzt erstellte Sofortdokumente</h2>${history.length ? `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Layout</th><th>Erstellt</th><th></th></tr></thead><tbody>${history.slice(0, 10).map(item => `<tr><td>${esc(item.title)}</td><td>${esc(quickLayout(item.layoutId)?.name || 'Layout')}</td><td>${esc(item.created ? new Date(item.created).toLocaleString('de-DE') : '—')}</td><td><button onclick="previewQuickDocument('${item.id}')">Vorschau / PDF</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Sofortdokumente erstellt.</p>'}</div>`;
+  $('app').innerHTML = heading('Sofortdokumente', 'Professionelle Vorlagen ausfüllen und an Tier 3 zur Prüfung oder Unterschrift senden')
+    + '<div class="notice">Nach dem Erstellen wird das Dokument im Application Center als Anfrage erfasst. Dort ist sichtbar, ob du Prüfung oder Unterschrift gewählt hast; die Leitung kann es mit oder ohne Unterschrift zurücksenden.</div>'
+    + (selectedQuickLayout ? quickDocumentComposer() : `<div class="panel"><div class="toolbar"><div><h2>Dokumenttyp auswählen</h2><p class="muted">Jeder Typ hat passende Eingabefelder und ein eigenes Seitenlayout. Vorschau öffnen oder direkt ausfüllen.</p></div></div><div class="quick-layout-grid">${quickLayouts.map(layout => `<div class="panel quick-layout-card layout-card-${layout.kind}"><button class="layout-image-button" title="Vorschau ${esc(layout.name)}" onclick="previewQuickLayout('${layout.id}')">${quickLayoutSvg(layout.id)}</button><h3>${esc(layout.name)}</h3><p class="muted">${esc(layout.description)}</p><div class="actions"><button onclick="previewQuickLayout('${layout.id}')">Vorschau</button><button class="primary" onclick="selectQuickLayout('${layout.id}')">Ausfüllen</button></div></div>`).join('')}</div></div>`)
+    + `<div class="panel"><h2>Zuletzt erstellte Sofortdokumente</h2>${history.length ? `<div class="tablewrap"><table><thead><tr><th>Dokument</th><th>Layout</th><th>Versand</th><th>Status</th><th>Erstellt</th><th></th></tr></thead><tbody>${history.slice(0, 10).map(item => `<tr><td>${esc(item.title)}</td><td>${esc(quickLayout(item.layoutId)?.name || 'Layout')}</td><td>${esc(item.transferModeLabel || 'Entwurf')}</td><td>${esc(db.records.find(record => record.id === item.applicationId)?.status || item.status || 'Entwurf')}</td><td>${esc(item.created ? new Date(item.created).toLocaleString('de-DE') : '—')}</td><td><button onclick="previewQuickDocument('${item.applicationId || item.id}')">Vorschau / PDF</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Sofortdokumente erstellt.</p>'}</div>`;
   const form = $('quickDocumentForm');
   if (form) form.onsubmit = submitQuickDocument;
+}
+
+function quickDocumentFormField(field) {
+  const name = `layout_${field.name}`;
+  const required = field.required ? 'required' : '';
+  const control = field.type === 'textarea'
+    ? `<textarea name="${name}" ${required} placeholder="${esc(field.placeholder || '')}"></textarea>`
+    : `<input name="${name}" type="${esc(field.type || 'text')}" ${required} placeholder="${esc(field.placeholder || '')}">`;
+  return `<label class="${field.type === 'textarea' ? 'wide' : ''}">${esc(field.label)}${control}</label>`;
 }
 
 function quickDocumentComposer() {
@@ -1522,7 +1659,7 @@ function quickDocumentComposer() {
     selectedQuickLayout = '';
     return '';
   }
-  return `<div class="panel"><div class="toolbar"><div><h2>Dokument mit Layout erstellen</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="selectedQuickLayout='';renderQuickDocsPage()">Layout wechseln</button></div><div class="quick-composer-grid"><div class="panel"><h3>Layoutvorschau</h3>${quickLayoutSvg(layout.id)}<button onclick="previewQuickLayout('${layout.id}')">Grosse Vorschau</button></div><form id="quickDocumentForm" class="panel"><div class="formgrid"><label class="wide">Dokumenttitel *<input name="title" required></label><label>Empfänger / Beteiligte<input name="recipient"></label><label>Referenz<input name="reference"></label><label>Datum<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label><label>Erstellt von<input name="createdBy" value="${esc(db.viewRole)}"></label><label class="wide">Inhalt / Sachverhalt *<textarea name="content" required placeholder="Gib den Text ein, der im fertigen Dokument erscheinen soll."></textarea></label></div><div class="actions"><button type="button" onclick="selectedQuickLayout='';renderQuickDocsPage()">Abbrechen</button><button class="primary" type="submit">Dokumentvorschau erstellen</button></div></form></div></div>`;
+  return `<div class="panel"><div class="toolbar"><div><h2>${esc(layout.name)} ausfüllen</h2><p class="muted">${esc(layout.description)}</p></div><button onclick="selectedQuickLayout='';renderQuickDocsPage()">Dokumenttyp wechseln</button></div><div class="quick-composer-grid"><div class="panel quick-layout-preview-card"><h3>Seitenaufbau</h3>${quickLayoutSvg(layout.id)}<p class="muted">Vorschau im tatsächlichen Layout</p><button onclick="previewQuickLayout('${layout.id}')">Grosse Vorschau</button></div><form id="quickDocumentForm" class="panel" data-layout="${esc(layout.kind)}"><div class="formgrid"><label class="wide">Dokumenttitel *<input name="title" required placeholder="${esc(layout.name)}"></label><label>Empfänger / Beteiligte<input name="recipient"></label><label>Referenz<input name="reference"></label><label>Dokumentdatum<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label><label>Erstellt von<input name="createdBy" value="${esc(db.profile)}" readonly></label>${layout.fields.map(quickDocumentFormField).join('')}<label class="wide">Zusätzlicher Inhalt / Bemerkungen<textarea name="content" placeholder="Weitere Angaben für das Dokument"></textarea></label><fieldset class="wide quick-send-options"><legend>Wohin soll das Dokument gesendet werden?</legend><label><input type="radio" name="transferMode" value="review" checked> Zur Prüfung senden</label><label><input type="radio" name="transferMode" value="signature"> Zur Unterschrift senden</label><span class="muted">Das Application Center zeigt diese Versandart an.</span></fieldset></div><div class="actions"><button type="button" onclick="selectedQuickLayout='';renderQuickDocsPage()">Abbrechen</button><button class="primary" type="submit">Dokument erstellen und senden</button></div></form></div></div>`;
 }
 
 function selectQuickLayout(id) {
@@ -1534,13 +1671,31 @@ function selectQuickLayout(id) {
 function previewQuickLayout(id) {
   const layout = quickLayout(id);
   if (!layout) return;
-  $('modal').innerHTML = `<style>${quickDocumentCss()}.layout-preview-page{background:#e9edf3;padding:20px}.layout-preview-page .quick-document{transform-origin:top center;max-width:680px}</style><div class="top"><div><h2>Layoutvorschau</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="layout-preview-page"><article class="quick-document layout-${layout.kind}" style="--accent:${layout.accent}"><div class="qd-brand"><span class="qd-mark">ZFC | IMS</span><span>ZENITH FORMULA CHAMPIONSHIP</span></div><p class="qd-category">${esc(layout.name)}</p><h1>Beispiel: ${esc(layout.name)}</h1><div class="qd-meta"><div><span>Empfänger / Beteiligte</span>Beispielorganisation</div><div><span>Referenz</span>ZFC-2026-001</div><div><span>Datum</span>${esc(today())}</div><div><span>Erstellt von</span>Tier 3 Manager</div></div><div class="qd-content">Hier erscheint der Dokumentinhalt im gewählten professionellen Layout. Abschnitte, Text und Freigabe werden beim Erstellen automatisch eingesetzt.</div><div class="qd-signatures"><div>Unterschrift / Freigabe</div><div>Datum</div></div><footer><span>Vorschau</span><span>${esc(layout.name)}</span></footer></article></div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="chooseQuickLayoutFromPreview('${layout.id}')">Dieses Layout verwenden</button></div>`;
+  const previewRecord = {
+    id: 'VORSCHAU',
+    title: `Beispiel: ${layout.name}`,
+    layoutId: layout.id,
+    recipient: 'Beispielorganisation',
+    reference: 'ZFC-IMS-2026-001',
+    date: today(),
+    createdBy: 'ZFC | IMS',
+    content: 'Hier erscheint der ergänzende Dokumentinhalt. Die zusätzlichen Felder und die Gestaltung richten sich nach dem gewählten Dokumenttyp.',
+    layoutFields: Object.fromEntries(layout.fields.map(field => [field.name, `Beispiel ${field.label.toLocaleLowerCase('de')}`]))
+  };
+  $('modal').innerHTML = `<style>${quickDocumentCss()}.layout-preview-page{background:#e9edf3;padding:20px}.layout-preview-page .quick-document{transform-origin:top center;max-width:680px}</style><div class="top"><div><h2>Layoutvorschau</h2><p class="muted">${esc(layout.name)} · ${esc(layout.description)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="layout-preview-page">${quickDocumentMarkup(previewRecord)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="chooseQuickLayoutFromPreview('${layout.id}')">Dieses Layout verwenden</button></div>`;
   $('modal').showModal();
 }
 
 function chooseQuickLayoutFromPreview(id) {
   $('modal').close();
   selectQuickLayout(id);
+}
+
+function findQuickDocument(id) {
+  return db.records.find(record =>
+    record.type === 'Sofortdokument' &&
+    (record.id === id || record.sourceQuickdocId === id || record.quickDocument?.id === id)
+  ) || db.quickdocs.find(documentRecord => documentRecord.id === id || documentRecord.applicationId === id);
 }
 
 function submitQuickDocument(event) {
@@ -1553,39 +1708,83 @@ function submitQuickDocument(event) {
   }
   if (!Number.isInteger(db.quickdocSeq)) db.quickdocSeq = 0;
   if (!Array.isArray(db.quickdocs)) db.quickdocs = [];
+  const transferMode = data.transferMode === 'signature' ? 'signature' : 'review';
+  const transferModeLabel = transferMode === 'signature' ? 'Zur Unterschrift' : 'Zur Prüfung';
   let id;
+  let applicationId;
   try {
     id = `QCK-${new Date().getFullYear()}-${nextRandomSerialNumber('QCK')}`;
+    applicationId = `APP-${new Date().getFullYear()}-${nextRandomSerialNumber('APP')}`;
   } catch (error) {
     toast(`Nummer konnte nicht vergeben werden: ${error.message}`);
     return;
   }
+  const layoutFields = Object.fromEntries(layout.fields.map(field => [
+    field.name,
+    String(data[`layout_${field.name}`] || '').trim()
+  ]));
+  const created = now();
   const item = {
-    ...data,
+    title: String(data.title || '').trim(),
+    recipient: String(data.recipient || '').trim(),
+    reference: String(data.reference || '').trim(),
+    date: data.date || '',
+    content: String(data.content || '').trim(),
+    layoutFields,
     layoutId: layout.id,
-    createdBy: data.createdBy || db.viewRole,
-    created: now(),
+    createdBy: String(data.createdBy || db.profile).trim(),
+    transferMode,
+    transferModeLabel,
+    status: 'In Prüfung',
+    applicationId,
+    created,
     id
   };
+  const details = layout.fields
+    .map(field => layoutFields[field.name] ? `${field.label}\n${layoutFields[field.name]}` : '')
+    .filter(Boolean)
+    .join('\n\n');
+  const searchableContent = [details, item.content].filter(Boolean).join('\n\n');
+  db.records.push({
+    id: applicationId,
+    module: 'applications',
+    type: 'Sofortdokument',
+    title: item.title,
+    status: 'In Prüfung',
+    confidentiality: 'Intern',
+    owner: db.profile,
+    submittedBy: db.profile,
+    transferMode,
+    transferModeLabel,
+    sourceQuickdocId: item.id,
+    quickDocument: item,
+    documentContent: item.content,
+    content: searchableContent,
+    reference: item.reference || item.id,
+    notes: `Sofortdokument ${item.transferModeLabel.toLocaleLowerCase('de')} gesendet · ${layout.name}`,
+    created,
+    updated: created
+  });
+  item.applicationId = applicationId;
   db.quickdocs.push(item);
-  save('Sofortdokument erstellt: ' + item.id);
+  save(`Sofortdokument ${item.transferModeLabel.toLocaleLowerCase('de')} gesendet: ${applicationId}`);
   selectedQuickLayout = '';
   renderQuickDocsPage();
-  previewQuickDocument(item.id);
+  previewQuickDocument(applicationId);
 }
 
 function previewQuickDocument(id) {
-  const item = db.quickdocs.find(documentRecord => documentRecord.id === id);
+  const item = findQuickDocument(id);
   if (!item) {
     toast('Sofortdokument nicht gefunden.');
     return;
   }
-  $('modal').innerHTML = `<style>${quickDocumentCss()}.quick-preview-wrap{background:#e9edf3;padding:20px}.quick-preview-wrap .quick-document{max-width:760px}</style><div class="top"><div><h2>PDF-Vorschau</h2><p class="muted">${esc(item.title)} · ${esc(item.id)}</p></div><button onclick="$('modal').close()">✕</button></div><div class="quick-preview-wrap">${quickDocumentMarkup(item)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="printQuickDocument('${item.id}')">Als PDF speichern / Drucken</button></div>`;
+  $('modal').innerHTML = `<style>${quickDocumentCss()}.quick-preview-wrap{background:#e9edf3;padding:20px}.quick-preview-wrap .quick-document{max-width:760px}</style><div class="top"><div><h2>PDF-Vorschau</h2><p class="muted">${esc(item.title)} · ${esc(item.id)}${item.transferModeLabel ? ` · ${esc(item.transferModeLabel)}` : ''}</p></div><button onclick="$('modal').close()">✕</button></div><div class="quick-preview-wrap">${quickDocumentMarkup(item)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button><button class="primary" onclick="printQuickDocument('${item.id}')">Als PDF speichern / Drucken</button></div>`;
   $('modal').showModal();
 }
 
 function printQuickDocument(id) {
-  const item = db.quickdocs.find(documentRecord => documentRecord.id === id);
+  const item = findQuickDocument(id);
   if (!item) {
     toast('Sofortdokument nicht gefunden.');
     return;
@@ -1692,6 +1891,11 @@ function openGlobalSearchResult(id) {
     return;
   }
   if (['applications', 'cases'].includes(record.module)) {
+    if (record.type === 'Sofortdokument') {
+      if (tier3Manager() || window.isRemoteAssignedRecord?.(record.id)) openCaseFile(record.id);
+      else previewQuickDocument(record.id);
+      return;
+    }
     if (tier3Manager() || window.isRemoteAssignedRecord?.(record.id)) {
       openCaseFile(record.id);
     } else if (record.module === 'applications' && record.type === 'Formulareingabe') {
@@ -1866,6 +2070,7 @@ enhancementStyles.textContent += '.signature-complete{background:#187b50!importa
 enhancementStyles.textContent += '.case-file-documents{display:grid;gap:14px}.case-file-document{padding:18px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 95%,var(--accent))}.case-file-document-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.case-file-document-heading>div{display:grid;gap:4px}.case-file-document-content{margin-top:16px;padding:14px;border-radius:8px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;min-height:70px}.case-file-document .actions{justify-content:flex-start}@media(max-width:700px){.case-file-document-heading{display:grid}}';
 enhancementStyles.textContent += `@media(max-width:900px){aside{width:min(280px,86vw);transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}aside.open{transform:translateX(0);box-shadow:16px 0 42px rgba(2,12,25,.35)}main{margin-left:0}.mobile{display:block}header{padding:10px 16px;flex-wrap:wrap;gap:8px}header input{max-width:none;min-width:120px;flex:1 1 200px}.content{padding:22px}}@media(max-width:600px){header{gap:6px;padding:8px}header button{min-height:40px;padding:8px 10px;font-size:12px}header #rolePicker{order:-1;max-width:100%;min-height:40px}header #global{order:1;flex:1 1 145px;min-width:0;font-size:13px;padding:9px}header #global+button{order:2}header #global+button+button{order:3}header #global+button+button+button{order:4}#supabaseLogout,#supabaseLoginButton{flex:0 0 auto}.content{padding:14px 12px}.content h1{font-size:25px;line-height:1.2}.content h2{font-size:18px}.panel{padding:14px;margin-bottom:12px;border-radius:10px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px;margin:14px 0}.metric{font-size:25px}.top,.toolbar{align-items:flex-start;gap:8px;margin-bottom:14px}.top>div:first-child,.toolbar>div:first-child{min-width:0;max-width:100%}.top h1{overflow-wrap:anywhere}.formgrid{grid-template-columns:minmax(0,1fr);gap:10px}.wide{grid-column:1/-1}input,select,textarea{min-height:42px;padding:9px;font-size:16px}textarea{min-height:100px}.actions{justify-content:stretch;gap:7px}.actions button{flex:1 1 auto;min-height:42px;white-space:normal}.tablewrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}table{min-width:max-content}th,td{padding:9px 8px}td button{min-height:38px;white-space:nowrap}.tabs{gap:6px;margin:14px 0}.tabs button{padding:8px 11px}.notice{padding:10px;margin-bottom:12px}dialog#modal{width:calc(100vw - 16px);max-width:800px;max-height:calc(100dvh - 16px);padding:14px;margin:auto;border-radius:12px}dialog#modal .top{align-items:center}dialog#modal .top>div{min-width:0}dialog#modal .top h2{overflow-wrap:anywhere}.editor{min-height:220px;padding:14px}.case-file-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.case-file-summary>div{min-height:76px;padding:10px}.case-file-document{padding:12px}.case-file-document-content{padding:11px}.case-file-assign{display:grid;grid-template-columns:minmax(0,1fr)}.case-file-assign select{max-width:none}.assignment-actions{min-width:0;grid-template-columns:minmax(0,1fr)}.assignment-actions button{white-space:normal}.guideline-reader{padding:14px!important;max-height:65dvh!important}.guideline-reader-head h1{font-size:22px!important}.quick-composer-grid{grid-template-columns:minmax(0,1fr)}.quick-document{min-height:0!important;padding:24px 18px!important}.quick-document .qd-meta{grid-template-columns:minmax(0,1fr)!important}.quick-document .qd-signatures{gap:18px}.quick-preview-wrap,.layout-preview-page{padding:10px!important}#toast{left:12px;right:12px;bottom:12px;max-width:none;text-align:center}}@media(min-width:601px) and (max-width:900px){.content{padding:20px}.formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:1/-1}.case-file-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.assignment-actions{min-width:0;grid-template-columns:minmax(130px,1fr) auto}}`;
 enhancementStyles.textContent += '.global-search-result{display:flex;align-items:center;justify-content:space-between;gap:14px}.global-search-result>div{min-width:0}.global-search-result h2{margin:10px 0 4px}.global-search-result p{overflow-wrap:anywhere}@media(max-width:600px){.global-search-result{align-items:stretch;flex-direction:column}.global-search-result>button{width:100%}}';
+enhancementStyles.textContent += '.quick-send-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;padding:14px;border:1px solid var(--line);border-radius:9px}.quick-send-options legend{padding:0 6px;font-weight:700;color:var(--text)}.quick-send-options label{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font-size:14px}.quick-send-options input{width:auto;min-height:0;margin:0;accent-color:var(--accent)}.quick-send-options .muted{grid-column:1/-1}.quick-layout-preview-card{align-self:start;text-align:center}.quick-layout-preview-card .layout-thumbnail{width:min(100%,220px)}.quick-layout-card{border-top:5px solid var(--accent)}.quick-layout-card .layout-image-button{border-radius:7px}.layout-card-letter{--accent:#18365d}.layout-card-application{--accent:#235b8e}.layout-card-decision{--accent:#4b536b}.layout-card-memo{--accent:#42677a}.layout-card-report{--accent:#9b493f}.layout-card-table{--accent:#2b5b4b}.layout-card-minutes{--accent:#57518a}.layout-card-audit{--accent:#6f5c34}.layout-card-certificate{--accent:#98752e}.layout-card-agreement{--accent:#375a75}.layout-card-finance{--accent:#28705d}.layout-card-checklist{--accent:#48724b}.layout-card-announcement{--accent:#275c91}.layout-card-case{--accent:#633f62}.layout-card-training{--accent:#32727a}.quick-document-return .actions{justify-content:flex-start}.quick-document-return .actions button{min-height:44px}@media(max-width:600px){.quick-send-options{grid-template-columns:1fr}.quick-layout-preview-card .layout-thumbnail{width:min(100%,180px)}}';
 document.head.appendChild(enhancementStyles);
 enhancedNav();
 enhancedRender();
