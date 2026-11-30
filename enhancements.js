@@ -832,33 +832,7 @@ function openProcessSubmissionEditor(id) {
 }
 
 function openProcessSignatureDialog(id) {
-  if (!tier3Manager()) {
-    toast('Unterschriften dürfen nur Tier-3-Manager ablegen.');
-    return;
-  }
-  const record = db.records.find(item => item.id === id && item.module === 'applications' && item.type === 'Formulareingabe');
-  if (!record) {
-    toast('Die Prozesseinreichung wurde nicht gefunden.');
-    return;
-  }
-  if (record.signature) {
-    toast(`Dieses Dokument wurde bereits von ${record.signature.signedBy} unterschrieben.`);
-    return;
-  }
-  const signedAt = now();
-  record.signature = { signedBy: 'Santo Barosa', signedAt };
-  record.status = 'Genehmigt';
-  record.updated = signedAt;
-  record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
-  record.caseJournal.push({
-    author: 'Santo Barosa',
-    created: signedAt,
-    text: 'Dokument und Akte wurden mit der Namenssignatur „Santo Barosa“ freigegeben.'
-  });
-  save('Prozessdokument unterschrieben: ' + record.id);
-  if ($('modal').open) $('modal').close();
-  enhancedRender();
-  toast('PDF wurde mit „Santo Barosa“ unterschrieben und freigegeben.');
+  signCaseDocument(id);
 }
 
 function canOpenCaseFile(record) {
@@ -866,6 +840,110 @@ function canOpenCaseFile(record) {
     tier3Manager() ||
     window.isRemoteAssignedRecord?.(record.id)
   ));
+}
+
+function invalidateCaseSignature(record) {
+  const invalidated = Boolean(record.caseSignature || record.signature);
+  delete record.caseSignature;
+  delete record.signature;
+  if (invalidated && record.status === 'Genehmigt') record.status = 'In Prüfung';
+  return invalidated;
+}
+
+function createCaseDocument(recordId) {
+  const record = db.records.find(item => item.id === recordId);
+  if (!canOpenCaseFile(record)) return toast('Diese Akte ist nicht für dein Konto freigegeben.');
+  $('modal').innerHTML = `<form id="caseDocumentForm"><div class="top"><div><h2>Akten-Dokument erstellen</h2><p class="muted">${esc(record.title)} · ${esc(record.id)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><label>Titel *<input name="title" required maxlength="160" placeholder="z. B. Prüfbericht"></label><label style="margin-top:12px">Dokumentinhalt *<textarea name="content" required placeholder="Inhalt des Dokuments"></textarea></label><div class="actions"><button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">Dokument anlegen</button></div></form>`;
+  $('caseDocumentForm').onsubmit = event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get('title') || '').trim();
+    const content = String(form.get('content') || '').trim();
+    if (!title || !content) return toast('Titel und Dokumentinhalt sind erforderlich.');
+    record.caseDocuments = Array.isArray(record.caseDocuments) ? record.caseDocuments : [];
+    record.caseDocuments.push({
+      id: `DOC-${new Date().getFullYear()}-${crypto.randomUUID()}`,
+      title,
+      content,
+      created: now(),
+      createdBy: db.profile,
+      signature: null
+    });
+    invalidateCaseSignature(record);
+    record.updated = now();
+    record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+    record.caseJournal.push({ text: `Dokument angelegt: ${title}`, author: db.profile, created: record.updated });
+    window.save(`Akten-Dokument erstellt: ${record.id}`);
+    $('modal').close();
+    renderCaseFilePage();
+    toast('Dokument wurde in der Akte angelegt.');
+  };
+  $('modal').showModal();
+}
+
+function editCaseDocument(recordId, documentId) {
+  const record = db.records.find(item => item.id === recordId);
+  const documentRecord = Array.isArray(record?.caseDocuments)
+    ? record.caseDocuments.find(item => item.id === documentId)
+    : null;
+  if (!canOpenCaseFile(record) || !documentRecord) return toast('Das Akten-Dokument wurde nicht gefunden.');
+  $('modal').innerHTML = `<form id="editCaseDocumentForm"><div class="top"><div><h2>Akten-Dokument bearbeiten</h2><p class="muted">${esc(documentRecord.id)}</p></div><button type="button" onclick="$('modal').close()">✕</button></div><label>Titel *<input name="title" required maxlength="160" value="${esc(documentRecord.title)}"></label><label style="margin-top:12px">Dokumentinhalt *<textarea name="content" required>${esc(documentRecord.content)}</textarea></label><div class="actions"><button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">Änderungen speichern</button></div></form>`;
+  $('editCaseDocumentForm').onsubmit = event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get('title') || '').trim();
+    const content = String(form.get('content') || '').trim();
+    if (!title || !content) return toast('Titel und Dokumentinhalt sind erforderlich.');
+    const changed = title !== documentRecord.title || content !== documentRecord.content;
+    documentRecord.title = title;
+    documentRecord.content = content;
+    documentRecord.updated = now();
+    if (changed) {
+      documentRecord.signature = null;
+      invalidateCaseSignature(record);
+    }
+    record.updated = now();
+    record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+    record.caseJournal.push({ text: `Dokument bearbeitet: ${title}`, author: db.profile, created: record.updated });
+    window.save(`Akten-Dokument bearbeitet: ${record.id}`);
+    $('modal').close();
+    renderCaseFilePage();
+    toast(changed ? 'Dokument gespeichert; vorherige Unterschriften wurden aufgehoben.' : 'Dokument gespeichert.');
+  };
+  $('modal').showModal();
+}
+
+function signCaseDocument(recordId, documentId = '') {
+  if (!tier3Manager()) return toast('Unterschriften dürfen nur Tier-3-Manager ablegen.');
+  const record = db.records.find(item => item.id === recordId);
+  if (!record) return toast('Die Akte wurde nicht gefunden.');
+  const signedAt = now();
+  if (documentId) {
+    const documentRecord = Array.isArray(record.caseDocuments)
+      ? record.caseDocuments.find(item => item.id === documentId)
+      : null;
+    if (!documentRecord) return toast('Das Akten-Dokument wurde nicht gefunden.');
+    if (documentRecord.signature) return toast(`Dieses Dokument wurde bereits von ${documentRecord.signature.signedBy} unterschrieben.`);
+    invalidateCaseSignature(record);
+    documentRecord.signature = { signedBy: 'Santo Barosa', signedAt };
+    documentRecord.updated = signedAt;
+    record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+    record.caseJournal.push({ text: `Dokument unterschrieben: ${documentRecord.title} · Santo Barosa`, author: 'Santo Barosa', created: signedAt });
+  } else {
+    const existingSignature = record.caseSignature || record.signature;
+    if (existingSignature) return toast(`Diese Akte wurde bereits von ${existingSignature.signedBy} unterschrieben.`);
+    record.caseSignature = { signedBy: 'Santo Barosa', signedAt };
+    record.signature = { signedBy: 'Santo Barosa', signedAt };
+    record.status = 'Genehmigt';
+    record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+    record.caseJournal.push({ text: 'Gesamtakte unterschrieben und freigegeben: Santo Barosa', author: 'Santo Barosa', created: signedAt });
+  }
+  record.updated = signedAt;
+  window.save(documentId ? `Akten-Dokument unterschrieben: ${record.id}` : `Gesamtakte unterschrieben: ${record.id}`);
+  if ($('modal').open) $('modal').close();
+  if (current === 'case-file' && activeCaseFileId === record.id) renderCaseFilePage();
+  else enhancedRender();
+  toast(documentId ? 'Dokument mit „Santo Barosa“ unterschrieben.' : 'Gesamtakte mit „Santo Barosa“ unterschrieben und freigegeben.');
 }
 
 function openCaseFile(id) {
@@ -907,11 +985,14 @@ async function renderCaseFilePage() {
   if (current !== 'case-file' || activeCaseFileId !== record.id) return;
   const attachments = Array.isArray(record.attachments) ? record.attachments : [];
   const journal = Array.isArray(record.caseJournal) ? [...record.caseJournal].reverse() : [];
-  const signatureAction = canManage && record.type === 'Formulareingabe'
-    ? record.signature
-      ? `<button type="button" class="signature-complete" disabled>✓ PDF unterschrieben · ${esc(record.signature.signedBy)}</button>`
-      : `<button type="button" class="primary" onclick="openProcessSignatureDialog('${record.id}')">PDF unterschreiben · Santo Barosa</button>`
+  const caseSignature = record.caseSignature || record.signature;
+  const signatureAction = canManage
+    ? caseSignature
+      ? `<button type="button" class="signature-complete" disabled>✓ Gesamtakte unterschrieben · ${esc(caseSignature.signedBy)}</button>`
+      : `<button type="button" class="primary" onclick="signCaseDocument('${record.id}')">Gesamtakte unterschreiben · Santo Barosa</button>`
     : '';
+  const caseDocuments = Array.isArray(record.caseDocuments) ? record.caseDocuments : [];
+  const documentsPanel = `<section class="panel"><div class="toolbar"><div><h2>Akten-Dokumente <span class="tag">${caseDocuments.length}</span></h2><p class="muted">Erstelle einzelne Dokumente und unterschreibe sie unabhängig von der Gesamtakte.</p></div><button class="primary" type="button" onclick="createCaseDocument('${record.id}')">+ Dokument erstellen</button></div>${caseDocuments.length ? `<div class="case-file-documents">${caseDocuments.map(documentRecord => `<article class="case-file-document"><div class="case-file-document-heading"><div><strong>${esc(documentRecord.title)}</strong><span class="muted">${esc(documentRecord.id)} · ${esc(documentRecord.createdBy || 'Unbekannt')} · ${esc(documentRecord.created ? new Date(documentRecord.created).toLocaleDateString('de-DE') : '—')}</span></div>${documentRecord.signature ? `<button type="button" class="signature-complete" disabled>✓ Unterschrieben · ${esc(documentRecord.signature.signedBy)}</button>` : canManage ? `<button type="button" class="primary" onclick="signCaseDocument('${record.id}','${documentRecord.id}')">Dokument unterschreiben · Santo Barosa</button>` : '<span class="muted">Noch nicht unterschrieben</span>'}</div><div class="case-file-document-content">${esc(documentRecord.content || '')}</div><div class="actions"><button type="button" onclick="editCaseDocument('${record.id}','${documentRecord.id}')">Bearbeiten</button><button type="button" onclick="downloadCaseDossierPdf('${record.id}','${documentRecord.id}')">Einzel-PDF herunterladen</button></div></article>`).join('')}</div>` : '<p class="muted">Noch keine separaten Dokumente in dieser Akte angelegt.</p>'}</section>`;
   const fields = [
     ['Eingereichtes Dokument', record.documentContent || record.content || ''],
     ['Antrag / Sachverhalt', record.notes || record.content || ''],
@@ -922,10 +1003,11 @@ async function renderCaseFilePage() {
   ];
   $('app').innerHTML = heading('Bearbeitungsakte', `${record.title} · ${record.id} · ${record.processName || record.type || 'Anfrage'}`,
     `<button onclick="closeCaseFile()">Zur Übersicht</button><button onclick="downloadCaseDossierPdf('${record.id}')">Gesamtakte als PDF</button>${signatureAction}`)
-    + `<div class="case-file-summary"><div class="case-file-mark"><span>IMS</span><strong>${esc(record.id)}</strong></div><div><span class="muted">Eingereicht von</span><strong>${esc(record.submittedBy || record.owner || 'Unbekannt')}</strong></div><div><span class="muted">Status</span><strong>${esc(record.status || 'Offen')}</strong></div><div><span class="muted">Zuständig</span><strong>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</strong></div><div><span class="muted">Eingang</span><strong>${esc(record.created ? new Date(record.created).toLocaleString('de-DE') : '—')}</strong></div><div><span class="muted">Freigabe</span><strong>${esc(record.signature?.signedBy || 'Noch nicht unterschrieben')}</strong></div></div>`
+    + `<div class="case-file-summary"><div class="case-file-mark"><span>IMS</span><strong>${esc(record.id)}</strong></div><div><span class="muted">Eingereicht von</span><strong>${esc(record.submittedBy || record.owner || 'Unbekannt')}</strong></div><div><span class="muted">Status</span><strong>${esc(record.status || 'Offen')}</strong></div><div><span class="muted">Zuständig</span><strong>${esc(record.assigneeName || record.owner || 'Nicht zugewiesen')}</strong></div><div><span class="muted">Eingang</span><strong>${esc(record.created ? new Date(record.created).toLocaleString('de-DE') : '—')}</strong></div><div><span class="muted">Freigabe</span><strong>${esc(caseSignature?.signedBy || 'Noch nicht unterschrieben')}</strong></div></div>`
     + (canManage ? `<section class="panel"><div class="toolbar"><div><h2>Akte zuweisen</h2><p class="muted">Zugewiesene Tier-2- und Tier-3-Mitarbeitende können die Akte öffnen, bearbeiten und ergänzen.</p></div></div>${workerError ? `<p class="notice">Mitarbeitende konnten nicht geladen werden: ${esc(workerError)}</p>` : `<div class="case-file-assign"><select id="caseFileAssignee" aria-label="Mitarbeiter auswählen"><option value="">Mitarbeiter auswählen</option>${workers.map(worker => `<option value="${esc(worker.id)}" ${record.assignedTo === worker.id ? 'selected' : ''}>${esc(worker.display_name || worker.email)} · ${worker.role === 'tier2' ? 'Tier 2' : 'Tier 3'}</option>`).join('')}</select><button class="primary" onclick="assignCaseFile('${record.id}')">Zuweisen</button>${record.assignedTo ? `<button class="danger" onclick="releaseCaseFile('${record.id}')">Zuweisung lösen</button>` : ''}</div>`}</section>` : '')
     + `<section class="panel"><div class="toolbar"><div><h2>Akteninhalt</h2><p class="muted">Bearbeitungsvermerke und Ergänzungen werden mit der Akte synchronisiert.</p></div></div><form id="caseFileForm" class="case-file-form"><label class="wide">Titel<input name="title" value="${esc(record.title || '')}" required></label>${fields.map(([label, value], index) => `<label class="wide">${label}<textarea name="${['documentContent', 'notes', 'parties', 'caseContent', 'analysis', 'decision'][index]}">${esc(value)}</textarea></label>`).join('')}<label>Frist<input name="due" type="date" value="${esc(record.due || '')}"></label><label>Status<select name="status">${allowedStatuses.map(status => `<option ${record.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label><div class="actions wide"><button class="primary" type="submit">Akteninhalt speichern</button></div></form></section>`
     + `<section class="panel"><div class="toolbar"><div><h2>Anlagen <span class="tag">${attachments.length}</span></h2><p class="muted">Eingereichte Originale und ergänzende PDF-Unterlagen.</p></div><label class="case-file-upload">+ PDF zur Akte<input id="caseFileUploads" type="file" accept="application/pdf,.pdf" multiple hidden></label></div><div class="case-file-attachments">${attachments.map((attachment, index) => `<div class="case-file-attachment"><div><strong>${esc(attachment.name)}</strong><span class="muted">${esc(attachment.uploadedAt ? new Date(attachment.uploadedAt).toLocaleString('de-DE') : 'PDF-Anlage')} · ${(Number(attachment.size || 0) / 1024 / 1024).toFixed(2)} MB</span></div><button onclick="openSubmissionPdf('${record.id}',${index})">Öffnen</button></div>`).join('') || '<p class="muted">Noch keine PDF-Anlagen.</p>'}</div></section>`
+    + documentsPanel
     + `<section class="panel"><div class="toolbar"><div><h2>Aktenverlauf</h2><p class="muted">Chronologische Bearbeitungs- und Gesprächsnotizen.</p></div></div><form id="caseJournalForm"><label>Neuer Vermerk<textarea name="note" required placeholder="Bearbeitung, Rückfrage oder Ergebnis dokumentieren"></textarea></label><div class="actions"><button class="primary" type="submit">Vermerk hinzufügen</button></div></form><div class="case-file-timeline">${journal.map(entry => `<article class="case-file-journal"><span class="case-file-dot"></span><div><strong>${esc(entry.author || 'Mitarbeitende')}</strong><span class="muted">${esc(entry.created ? new Date(entry.created).toLocaleString('de-DE') : '')}</span><p>${esc(entry.text)}</p></div></article>`).join('') || '<p class="muted">Noch keine Vermerke dokumentiert.</p>'}</div></section>`;
   $('caseFileForm').onsubmit = event => {
     event.preventDefault();
@@ -935,13 +1017,10 @@ async function renderCaseFilePage() {
       const previous = field === 'documentContent' ? (record.documentContent || record.content || '') : (record[field] || '');
       return previous !== values[field];
     });
-    const signatureInvalidated = documentChanged && Boolean(record.signature);
+    const signatureInvalidated = documentChanged && invalidateCaseSignature(record);
     Object.assign(record, values, { updated: now() });
     if (record.type === 'Formulareingabe') record.content = values.documentContent;
-    if (signatureInvalidated) {
-      delete record.signature;
-      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
-    }
+    if (signatureInvalidated && record.status === 'Genehmigt') record.status = 'In Prüfung';
     window.save(`Akte aktualisiert: ${record.id}`);
     toast(signatureInvalidated
       ? 'Akteninhalt gespeichert; eine bestehende Unterschrift wurde aufgehoben.'
@@ -955,11 +1034,7 @@ async function renderCaseFilePage() {
     record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
     record.caseJournal.push({ text, author: db.profile, created: now() });
     record.updated = now();
-    const signatureInvalidated = Boolean(record.signature);
-    if (signatureInvalidated) {
-      delete record.signature;
-      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
-    }
+    const signatureInvalidated = invalidateCaseSignature(record);
     window.save(`Aktenvermerk hinzugefügt: ${record.id}`);
     if (signatureInvalidated) toast('Vermerk gespeichert; die bisherige Unterschrift wurde aufgehoben.');
     renderCaseFilePage();
@@ -977,9 +1052,7 @@ async function renderCaseFilePage() {
     }
     try {
       for (const file of files) await window.uploadSubmissionPdf(record.id, file);
-      if (record.signature) {
-        delete record.signature;
-        if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+      if (invalidateCaseSignature(record)) {
         window.save(`Unterschrift nach neuer Aktenanlage aufgehoben: ${record.id}`);
       }
       toast(`${files.length} PDF-Anlage(n) zur Akte hinzugefügt.`);
@@ -1586,10 +1659,13 @@ window.addChampionshipEntry = addChampionshipEntry;
 window.downloadResource = downloadResource;
 window.startPortalProcess = startPortalProcess;
 window.openCaseFile = openCaseFile;
+window.createCaseDocument = createCaseDocument;
+window.editCaseDocument = editCaseDocument;
+window.signCaseDocument = signCaseDocument;
 window.closeCaseFile = closeCaseFile;
 window.assignCaseFile = id => window.assignCaseFileHandler?.(id);
 window.releaseCaseFile = id => window.releaseCaseFileHandler?.(id);
-window.downloadCaseDossierPdf = id => window.downloadCaseDossierPdfHandler?.(id);
+window.downloadCaseDossierPdf = (id, documentId) => window.downloadCaseDossierPdfHandler?.(id, documentId);
 window.previewDocumentTemplate = previewDocumentTemplate;
 window.renderChampionship = renderChampionship;
 window.tier2DocumentTable = tier2DocumentTable;
@@ -1621,6 +1697,7 @@ const enhancementStyles = document.createElement('style');
 enhancementStyles.textContent = '#rolePicker{width:auto;min-width:110px}.submission{max-width:100%}.quick-layout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.quick-layout-card{margin:0}.quick-layout-card h3{margin-top:10px}.quick-layout-card p{min-height:44px}.layout-image-button{display:block;width:100%;padding:10px;background:#eef2f6;border:0}.layout-thumbnail{display:block;width:min(100%,160px);height:auto;margin:auto}.quick-layout-card .actions{justify-content:space-between}.quick-composer-grid{display:grid;grid-template-columns:minmax(180px,.7fr) minmax(0,2fr);gap:16px}.process-form-field{padding:14px}.quick-preview-wrap{max-height:65vh;overflow:auto}.process-workspace-list,.process-knowledgebase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.process-workspace-card{margin:0}.process-workspace-card .actions{justify-content:flex-start}.process-knowledgebase-card{display:flex;flex-direction:column;gap:8px;text-align:left;width:100%;margin:0}.process-kb-content{max-height:68vh;overflow:auto}.process-kb-section{border-bottom:1px solid var(--line);padding:14px 0}.process-kb-section h3{margin-bottom:8px}.process-kb-section li{margin:5px 0}.quick-document.layout-letter .qd-brand{border-bottom:3px solid var(--accent)}.quick-document.layout-application .qd-meta{border-top:3px solid var(--accent)}.quick-document.layout-decision h1{padding-left:14px;border-left:5px solid var(--accent)}.quick-document.layout-report .qd-content{border-left:3px solid var(--accent);padding-left:16px}.quick-document.layout-agreement .qd-signatures{margin-top:100px}.quick-document.layout-training .qd-meta{border-bottom:2px solid var(--accent)}.quick-document.layout-finance .qd-meta{background:#f1f7f4}.quick-document.layout-announcement h1{background:#f1f5fa;padding:16px}.quick-document.layout-audit .qd-category{border-bottom:1px solid var(--accent);padding-bottom:8px}.quick-document.layout-case .qd-category{font-weight:800}.quick-document.layout-table .qd-category{border-bottom:2px solid var(--accent);padding-bottom:8px}.quick-document.layout-checklist .qd-signatures{margin-top:100px}@media(max-width:800px){.quick-composer-grid{grid-template-columns:1fr}}';
 enhancementStyles.textContent += '.case-file-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:1px;overflow:hidden;margin:18px 0 22px;border:1px solid var(--line);border-radius:12px;background:var(--line)}.case-file-summary>div{display:grid;align-content:center;gap:5px;min-height:90px;padding:14px 16px;background:var(--panel)}.case-file-summary .case-file-mark{background:linear-gradient(135deg,#102b43,#1b5264);color:#fff}.case-file-mark span{font-size:10px;letter-spacing:2px;color:#8cebe4}.case-file-mark strong{font-size:16px;overflow-wrap:anywhere}.case-file-assign{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.case-file-assign select{max-width:420px}.case-file-form .actions{justify-content:flex-start}.case-file-attachments{display:grid;gap:8px}.case-file-attachment{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:9px}.case-file-attachment>div{display:grid;gap:4px;overflow-wrap:anywhere}.case-file-upload{display:inline-flex!important;align-items:center;width:auto!important;padding:9px 13px;border-radius:7px;background:var(--accent);color:white!important;font-size:13px!important;font-weight:650;cursor:pointer}.case-file-timeline{display:grid;gap:0;margin-top:20px}.case-file-journal{position:relative;display:grid;grid-template-columns:16px 1fr;gap:10px;padding:0 0 18px}.case-file-dot{width:9px;height:9px;margin-top:5px;border-radius:50%;background:#50cfc5;box-shadow:0 0 0 4px color-mix(in srgb,#50cfc5 16%,transparent)}.case-file-journal>div{display:grid;gap:4px}.case-file-journal p{margin:4px 0 0;white-space:pre-wrap}.template-preview{white-space:pre-wrap;max-height:60vh;overflow:auto;padding:28px}.case-file-form textarea{min-height:100px}@media(max-width:700px){.case-file-attachment{align-items:flex-start;flex-direction:column}.case-file-assign select{max-width:none}}';
 enhancementStyles.textContent += '.signature-complete{background:#187b50!important;border-color:#187b50!important;color:#fff!important;opacity:1!important;cursor:default!important;box-shadow:0 0 0 3px rgba(24,123,80,.15)}';
+enhancementStyles.textContent += '.case-file-documents{display:grid;gap:14px}.case-file-document{padding:18px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 95%,var(--accent))}.case-file-document-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.case-file-document-heading>div{display:grid;gap:4px}.case-file-document-content{margin-top:16px;padding:14px;border-radius:8px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;min-height:70px}.case-file-document .actions{justify-content:flex-start}@media(max-width:700px){.case-file-document-heading{display:grid}}';
 document.head.appendChild(enhancementStyles);
 enhancedNav();
 enhancedRender();

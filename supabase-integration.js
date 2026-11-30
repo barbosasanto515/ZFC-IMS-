@@ -367,7 +367,7 @@
     return pdfLibPromise;
   }
 
-  async function downloadCaseDossierPdfHandler(recordId) {
+  async function downloadCaseDossierPdfHandler(recordId, documentId = '') {
     const record = db.records.find(item => item.id === recordId);
     if (!record) return toast('Die Akte wurde nicht gefunden.');
     if (!isManager() && record.assignedTo !== session?.user.id) {
@@ -375,6 +375,73 @@
     }
     try {
       const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
+      const clean = value => String(value || '—').replace(/[^\u0020-\u00ff]/g, ' ');
+      if (documentId) {
+        const documentRecord = Array.isArray(record.caseDocuments)
+          ? record.caseDocuments.find(item => item.id === documentId)
+          : null;
+        if (!documentRecord) return toast('Das Akten-Dokument wurde nicht gefunden.');
+        const pdf = await PDFDocument.create();
+        const font = await pdf.embedFont(StandardFonts.Helvetica);
+        const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+        const margin = 52;
+        const size = [595.28, 841.89];
+        let page = pdf.addPage(size);
+        let y = size[1] - margin;
+        const addPage = () => {
+          page = pdf.addPage(size);
+          y = size[1] - margin;
+        };
+        const drawWrapped = (value, { heading = false } = {}) => {
+          const fontSize = heading ? 17 : 11;
+          const activeFont = heading ? bold : font;
+          const maxWidth = size[0] - margin * 2;
+          const lines = String(value || '—').split(/\r?\n/).flatMap(paragraph => {
+            const words = clean(paragraph).split(/\s+/);
+            const result = [];
+            let line = '';
+            for (const word of words) {
+              const candidate = line ? `${line} ${word}` : word;
+              if (line && activeFont.widthOfTextAtSize(candidate, fontSize) > maxWidth) {
+                result.push(line);
+                line = word;
+              } else line = candidate;
+            }
+            result.push(line);
+            return result;
+          });
+          for (const line of lines) {
+            if (y < margin + fontSize + 6) addPage();
+            page.drawText(line || ' ', {
+              x: margin,
+              y,
+              size: fontSize,
+              font: activeFont,
+              color: heading ? rgb(0.08, 0.22, 0.34) : rgb(0.12, 0.18, 0.25)
+            });
+            y -= heading ? 25 : 17;
+          }
+        };
+        drawWrapped('ZFC | IMS · AKTEN-DOKUMENT', { heading: true });
+        drawWrapped(`Akte: ${record.id} · Dokument: ${documentRecord.id}`);
+        drawWrapped(`Erstellt von: ${documentRecord.createdBy || '—'} · ${documentRecord.created ? new Date(documentRecord.created).toLocaleString('de-DE') : '—'}`);
+        y -= 14;
+        drawWrapped(documentRecord.title, { heading: true });
+        y -= 8;
+        drawWrapped(documentRecord.content);
+        y -= 20;
+        drawWrapped(documentRecord.signature
+          ? `UNTERSCHRIFT: ${documentRecord.signature.signedBy} · ${new Date(documentRecord.signature.signedAt).toLocaleString('de-DE')}`
+          : 'Noch nicht unterschrieben.');
+        const bytes = await pdf.save();
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${documentRecord.id}.pdf`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
       const dossier = await PDFDocument.create();
       const font = await dossier.embedFont(StandardFonts.Helvetica);
       const bold = await dossier.embedFont(StandardFonts.HelveticaBold);
@@ -382,7 +449,6 @@
       const { width, height } = page.getSize();
       const margin = 48;
       let y = height - margin;
-      const clean = value => String(value || '—').replace(/[^\u0020-\u00ff]/g, ' ');
       const addPage = () => {
         page = dossier.addPage([595.28, 841.89]);
         y = height - margin;
@@ -431,9 +497,16 @@
       section('Weitere Akteninhalte', record.caseContent);
       section('Prüfung und Analyse', record.analysis);
       section('Entscheidung', record.decision);
-      section('Unterschrift / Freigabe', record.signature
-        ? `Unterschrieben von: ${record.signature.signedBy}\nZeitpunkt: ${new Date(record.signature.signedAt).toLocaleString('de-DE')}`
+      const caseSignature = record.caseSignature || record.signature;
+      section('Unterschrift / Freigabe', caseSignature
+        ? `Unterschrieben von: ${caseSignature.signedBy}\nZeitpunkt: ${new Date(caseSignature.signedAt).toLocaleString('de-DE')}`
         : 'Noch nicht unterschrieben.');
+      for (const documentRecord of Array.isArray(record.caseDocuments) ? record.caseDocuments : []) {
+        section(`Akten-Dokument: ${documentRecord.title} · ${documentRecord.id}`, documentRecord.content);
+        section('Unterschrift des Dokuments', documentRecord.signature
+          ? `Unterschrieben von: ${documentRecord.signature.signedBy}\nZeitpunkt: ${new Date(documentRecord.signature.signedAt).toLocaleString('de-DE')}`
+          : 'Noch nicht unterschrieben.');
+      }
       if (Array.isArray(record.caseJournal) && record.caseJournal.length) {
         section('Aktenverlauf', record.caseJournal.map(entry =>
           `${entry.created ? new Date(entry.created).toLocaleString('de-DE') : ''} · ${entry.author || 'Mitarbeitende'}\n${entry.text}`
@@ -532,8 +605,9 @@
     if (!isManager()) return toast('Nur Tier-3-Manager dürfen Zuweisungen steuern.');
     const record = db.records.find(item => item.id === recordId);
     if (!record) return;
-    if (record.signature && changes.assignedTo !== undefined && changes.assignedTo !== record.assignedTo) {
+    if ((record.signature || record.caseSignature) && changes.assignedTo !== undefined && changes.assignedTo !== record.assignedTo) {
       delete record.signature;
+      delete record.caseSignature;
       if (record.status === 'Genehmigt') record.status = 'In Prüfung';
     }
     Object.assign(record, changes, { updated: new Date().toISOString() });
