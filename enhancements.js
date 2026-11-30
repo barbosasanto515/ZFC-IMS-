@@ -547,8 +547,24 @@ function processWorkspaceTable(records, kind, canManage) {
 
 function openGuidelinePreview(id) {
   const record = db.records.find(item => item.id === id && item.module === 'guidelines');
-  if (!record) return;
-  $('modal').innerHTML = `<div class="top"><div><h2>${esc(record.title)}</h2><p class="muted">${esc(record.type)} · ${esc(record.id)} · ${esc(record.status)}</p></div><button onclick="$('modal').close()">✕</button></div><p class="notice">${esc(record.confidentiality || 'Intern')} · ${isPublishedWorkspaceItem(record) ? 'Veröffentlicht' : 'Nicht veröffentlicht'}</p><div class="process-kb-content">${knowledgebaseSection('Geltungsbereich / Beschreibung', record.notes)}${knowledgebaseSection('Richtlinie', record.content || record.requirements)}${knowledgebaseSection('Version und Referenzen', `${record.version || '1.0'}\n${record.reference || ''}`)}</div><div class="actions"><button onclick="$('modal').close()">Schliessen</button>${tier3Manager() ? `<button onclick="$('modal').close();edit('${record.id}')">Bearbeiten</button>` : ''}</div>`;
+  const canRead = tier3Manager() ||
+    (tier3() && !['Vertraulich', 'Restricted'].includes(record?.confidentiality)) ||
+    (tier2() && isPublishedWorkspaceItem(record));
+  if (!record || !canRead) {
+    toast('Diese Richtlinie ist für deine Ansicht nicht verfügbar.');
+    return;
+  }
+  const sections = [
+    ['Geltungsbereich und Beschreibung', record.notes],
+    ['Richtlinientext', record.content],
+    ['Anforderungen und Voraussetzungen', record.requirements],
+    ['Umsetzung und Prozessschritte', record.steps],
+    ['Zuständigkeit und Genehmigung', record.approval],
+    ['Abschlussbedingungen', record.completion],
+    ['Gültigkeit', record.effective],
+    ['Version und Referenzen', `Version ${record.version || '1.0'}${record.reference ? `\nReferenz: ${record.reference}` : ''}`]
+  ];
+  $('modal').innerHTML = `<style>.guideline-reader{max-height:68vh;overflow:auto;padding:20px 26px;background:var(--panel);border:1px solid var(--line);border-radius:10px}.guideline-reader-head{padding-bottom:18px;border-bottom:2px solid #50cfc5}.guideline-reader-head h1{font-size:26px;margin:8px 0}.guideline-reader-head p{margin:0}.guideline-reader .process-kb-section p{white-space:pre-wrap;line-height:1.75}.guideline-reader .process-kb-section li{line-height:1.75}</style><div class="top"><div><span class="tag">${esc(record.type || 'Richtlinie')}</span><h2>${esc(record.title)}</h2><p class="muted">${esc(record.id)} · ${isPublishedWorkspaceItem(record) ? 'Öffentlich freigegeben' : esc(record.confidentiality || 'Intern')} · ${esc(record.status || '')}</p></div><button type="button" aria-label="Schliessen" onclick="$('modal').close()">✕</button></div><article class="guideline-reader"><header class="guideline-reader-head"><div class="pdf-brand">ZFC | IMS · RICHTLINIEN</div><h1>${esc(record.title)}</h1><p>${esc(record.type || 'Richtlinie')} · ${esc(record.id)} · Version ${esc(record.version || '1.0')}</p>${record.effective ? `<p>Gültig ab: ${esc(record.effective)}</p>` : ''}</header>${sections.map(([title, value]) => knowledgebaseSection(title, value)).join('') || '<p class="muted">Für diese Richtlinie ist noch kein Inhalt hinterlegt.</p>'}</article><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button><button type="button" onclick="printRecord('${record.id}')">Drucken / PDF</button>${tier3Manager() ? `<button type="button" onclick="$('modal').close();edit('${record.id}')">Bearbeiten</button>` : ''}</div>`;
   if (!$('modal').open) $('modal').showModal();
 }
 
@@ -1410,7 +1426,7 @@ function downloadResource(id) {
 
 function publicResourceTable(records) {
   return `<div class="tablewrap"><table><thead><tr><th>Titel</th><th>Kategorie</th><th>Referenz</th><th>Zuletzt aktualisiert</th><th></th></tr></thead><tbody>${records.map(record =>
-    `<tr><td><strong>${esc(record.title)}</strong></td><td>${esc(record.type)}</td><td>${esc(record.id)}</td><td>${esc(record.updated || record.created ? new Date(record.updated || record.created).toLocaleDateString('de-DE') : '—')}</td><td><button onclick="printRecord('${record.id}')">Öffnen / PDF</button> <button onclick="downloadResource('${record.id}')">Herunterladen</button></td></tr>`
+    `<tr><td><strong>${esc(record.title)}</strong></td><td>${esc(record.type)}</td><td>${esc(record.id)}</td><td>${esc(record.updated || record.created ? new Date(record.updated || record.created).toLocaleDateString('de-DE') : '—')}</td><td>${record.module === 'guidelines' ? `<button class="primary" onclick="openGuidelinePreview('${record.id}')">Richtlinie öffnen</button>` : `<button onclick="printRecord('${record.id}')">Öffnen / PDF</button> <button onclick="downloadResource('${record.id}')">Herunterladen</button>`}</td></tr>`
   ).join('') || '<tr><td colspan="5" class="muted">Derzeit sind keine öffentlichen Inhalte freigegeben.</td></tr>'}</tbody></table></div>`;
 }
 
@@ -1667,6 +1683,7 @@ window.assignCaseFile = id => window.assignCaseFileHandler?.(id);
 window.releaseCaseFile = id => window.releaseCaseFileHandler?.(id);
 window.downloadCaseDossierPdf = (id, documentId) => window.downloadCaseDossierPdfHandler?.(id, documentId);
 window.previewDocumentTemplate = previewDocumentTemplate;
+window.openGuidelinePreview = openGuidelinePreview;
 window.renderChampionship = renderChampionship;
 window.tier2DocumentTable = tier2DocumentTable;
 window.saveProcessAndBuildForm = saveProcessAndBuildForm;
