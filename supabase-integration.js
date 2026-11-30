@@ -607,6 +607,7 @@
   window.isRemoteRecordOwner = id => ownedRecordIds.has(id);
   window.isRemoteAssignedRecord = id => db.records.find(record => record.id === id)?.assignedTo === session?.user.id;
   window.isSupabaseAuthenticated = () => Boolean(session);
+  window.canSwitchViews = isManager;
   window.uploadSubmissionPdf = uploadSubmissionPdf;
   window.openSubmissionPdf = openSubmissionPdf;
   window.printRecord = printProfessionalRecord;

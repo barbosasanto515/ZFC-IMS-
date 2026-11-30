@@ -63,15 +63,37 @@ function tier3Manager() {
 
 function ensureRolePicker() {
   let badge = $('rolePicker');
-  if (badge?.tagName === 'SELECT') badge.remove();
+  const canSwitchViews = window.canSwitchViews?.() === true;
+  if (canSwitchViews && badge?.tagName !== 'SELECT') {
+    badge?.remove();
+    badge = null;
+  } else if (!canSwitchViews && badge?.tagName === 'SELECT') {
+    badge.remove();
+    badge = null;
+  }
   badge = $('rolePicker');
   if (!badge) {
-    badge = document.createElement('span');
+    badge = document.createElement(canSwitchViews ? 'select' : 'span');
     badge.id = 'rolePicker';
-    badge.setAttribute('aria-label', 'Zugewiesene Rolle');
     document.querySelector('header').insertBefore(badge, document.querySelector('header').firstChild);
   }
-  badge.textContent = db.viewRole;
+  if (canSwitchViews) {
+    badge.setAttribute('aria-label', 'Ansicht wechseln');
+    badge.innerHTML = ['Tier 2', 'Tier 3', 'Tier 3 Manager']
+      .map(role => `<option value="${role}" ${db.viewRole === role ? 'selected' : ''}>${role}</option>`)
+      .join('');
+    badge.onchange = () => {
+      if (!window.canSwitchViews?.() || !['Tier 2', 'Tier 3', 'Tier 3 Manager'].includes(badge.value)) return;
+      db.viewRole = badge.value;
+      tier2Page = 'overview';
+      current = tier2() ? 'portal' : 'dashboard';
+      window.nav();
+      window.render();
+    };
+  } else {
+    badge.setAttribute('aria-label', 'Zugewiesene Rolle');
+    badge.textContent = db.viewRole;
+  }
 }
 
 function enhancedNav() {
