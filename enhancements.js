@@ -728,7 +728,13 @@ async function submitProcessForm() {
   const processFormSnapshot = JSON.parse(JSON.stringify(process.processFormSteps));
   const formAnswers = { ...processFormState.answers };
   const answers = formatProcessSubmissionContent(process.title, processFormSnapshot, formAnswers);
-  const recordId = `APP-${new Date().getFullYear()}-${String(++db.seq).padStart(5, '0')}`;
+  let recordId;
+  try {
+    recordId = `APP-${new Date().getFullYear()}-${nextRandomSerialNumber('APP')}`;
+  } catch (error) {
+    toast(`Nummer konnte nicht vergeben werden: ${error.message}`);
+    return;
+  }
   const template = documentTemplates().find(record => record.id === process.documentTemplateId)
     || process.documentTemplateSnapshot;
   const substitutions = {
@@ -876,9 +882,15 @@ function createCaseDocument(recordId) {
     const title = String(form.get('title') || '').trim();
     const content = String(form.get('content') || '').trim();
     if (!title || !content) return toast('Titel und Dokumentinhalt sind erforderlich.');
+    let documentId;
+    try {
+      documentId = `DOC-${new Date().getFullYear()}-${nextRandomSerialNumber('DOC')}`;
+    } catch (error) {
+      return toast(`Nummer konnte nicht vergeben werden: ${error.message}`);
+    }
     record.caseDocuments = Array.isArray(record.caseDocuments) ? record.caseDocuments : [];
     record.caseDocuments.push({
-      id: `DOC-${new Date().getFullYear()}-${crypto.randomUUID()}`,
+      id: documentId,
       title,
       content,
       created: now(),
@@ -1124,6 +1136,19 @@ function enhancedEdit(id, module) {
   originalEdit(id, module);
   const form = $('recordForm');
   if (!form) return;
+  if (!existingRecord && typeof form.onsubmit === 'function') {
+    const submit = form.onsubmit;
+    form.onsubmit = event => {
+      try {
+        db.seq = nextRandomSerialNumber(cfg[targetModule][0]) - 1;
+      } catch (error) {
+        event.preventDefault();
+        toast(`Nummer konnte nicht vergeben werden: ${error.message}`);
+        return;
+      }
+      return submit.call(form, event);
+    };
+  }
   const existing = db.records.find(record => record.id === id);
   const recordModule = existing?.module || module;
 
@@ -1528,12 +1553,19 @@ function submitQuickDocument(event) {
   }
   if (!Number.isInteger(db.quickdocSeq)) db.quickdocSeq = 0;
   if (!Array.isArray(db.quickdocs)) db.quickdocs = [];
+  let id;
+  try {
+    id = `QCK-${new Date().getFullYear()}-${nextRandomSerialNumber('QCK')}`;
+  } catch (error) {
+    toast(`Nummer konnte nicht vergeben werden: ${error.message}`);
+    return;
+  }
   const item = {
     ...data,
     layoutId: layout.id,
     createdBy: data.createdBy || db.viewRole,
     created: now(),
-    id: `QCK-${new Date().getFullYear()}-${String(++db.quickdocSeq).padStart(5, '0')}`
+    id
   };
   db.quickdocs.push(item);
   save('Sofortdokument erstellt: ' + item.id);
@@ -1596,8 +1628,125 @@ function tier2Portal() {
     + `<div class="panel"><h2>Schnellzugriff</h2><button onclick="go('portal-processes')">Prozess starten</button> <button onclick="go('portal-forms')">Formular öffnen</button></div>`;
 }
 
+let globalSearchQuery = '';
+
+function nextRandomSerialNumber(prefix) {
+  if (!window.crypto?.getRandomValues) throw new Error('Zufällige Nummern sind in diesem Browser nicht verfügbar.');
+  const year = new Date().getFullYear();
+  const existingIds = new Set([
+    ...db.records.map(record => String(record.id)),
+    ...db.records.flatMap(record => Array.isArray(record.caseDocuments)
+      ? record.caseDocuments.map(documentRecord => String(documentRecord.id))
+      : []),
+    ...(db.quickdocs || []).map(record => String(record.id))
+  ]);
+  const lowerBound = 10_000_000_000_000n;
+  const range = 80_000_000_000_000n;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const values = new Uint32Array(2);
+    window.crypto.getRandomValues(values);
+    const randomValue = (BigInt(values[0]) << 32n) | BigInt(values[1]);
+    const serial = String(lowerBound + randomValue % range);
+    if (!existingIds.has(`${prefix}-${year}-${serial}`)) return Number(serial);
+  }
+  throw new Error('Es konnte keine freie zufällige Nummer vergeben werden.');
+}
+
+function isGlobalSearchRecordVisible(record) {
+  if (tier3Manager()) return true;
+
+  const isOwner = window.isRemoteRecordOwner?.(record.id) ||
+    (!window.isSupabaseAuthenticated?.() && record.owner === db.profile);
+  const isAssigned = window.isRemoteAssignedRecord?.(record.id);
+
+  if (tier2()) {
+    if (['documents', 'guidelines', 'processes'].includes(record.module)) {
+      return publicResources(record.module).some(item => item.id === record.id);
+    }
+    return isOwner || isAssigned;
+  }
+
+  if (['processes', 'guidelines'].includes(record.module)) {
+    return record.status !== 'Archiviert' && !['Vertraulich', 'Restricted'].includes(record.confidentiality);
+  }
+  if (record.module === 'documents') {
+    return record.status !== 'Archiviert' && !['Vertraulich', 'Restricted'].includes(record.confidentiality) &&
+      !['Vorlage', 'Tier-2-Formular'].includes(record.type);
+  }
+  return isOwner || isAssigned;
+}
+
+function openGlobalSearchResult(id) {
+  const record = db.records.find(item => item.id === id);
+  if (!record || !isGlobalSearchRecordVisible(record)) {
+    toast('Dieser Eintrag ist nicht verfügbar.');
+    return;
+  }
+  if (record.module === 'processes') {
+    if (record.status === 'Archiviert' && tier3Manager()) enhancedEdit(record.id);
+    else openProcessKnowledgebase(record.id);
+    return;
+  }
+  if (record.module === 'guidelines') {
+    openGuidelinePreview(record.id);
+    return;
+  }
+  if (['applications', 'cases'].includes(record.module)) {
+    if (tier3Manager() || window.isRemoteAssignedRecord?.(record.id)) {
+      openCaseFile(record.id);
+    } else if (record.module === 'applications' && record.type === 'Formulareingabe') {
+      previewProcessSubmission(record.id);
+    } else {
+      enhancedEdit(record.id);
+    }
+    return;
+  }
+  if (record.module === 'documents') {
+    const body = record.content || record.notes || record.requirements || record.steps || 'Kein Dokumentinhalt hinterlegt.';
+    $('modal').innerHTML = `<div class="top"><div><h2>${esc(record.title)}</h2><p class="muted">${esc(record.type)} · ${esc(record.id)} · ${esc(record.status)}</p></div><button type="button" aria-label="Schliessen" onclick="$('modal').close()">✕</button></div><article class="panel" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(body)}</article><div class="actions"><button type="button" onclick="$('modal').close()">Schliessen</button><button type="button" onclick="downloadResource('${record.id}')">Herunterladen</button>${tier3Manager() ? `<button type="button" onclick="$('modal').close();edit('${record.id}')">Bearbeiten</button>` : ''}</div>`;
+    if (!$('modal').open) $('modal').showModal();
+    return;
+  }
+  enhancedEdit(record.id);
+}
+
+function renderGlobalSearch() {
+  const terms = globalSearchQuery.toLocaleLowerCase('de').trim().split(/\s+/).filter(Boolean);
+  const records = terms.length ? db.records
+    .filter(isGlobalSearchRecordVisible)
+    .map(record => {
+      const searchable = JSON.stringify(record).toLocaleLowerCase('de');
+      return { record, searchable, exact: String(record.id).toLocaleLowerCase('de') === globalSearchQuery.toLocaleLowerCase('de') };
+    })
+    .filter(({ searchable }) => terms.every(term => searchable.includes(term)))
+    .sort((a, b) => Number(b.exact) - Number(a.exact) ||
+      String(b.record.updated || b.record.created || '').localeCompare(String(a.record.updated || a.record.created || ''))) : [];
+
+  const typeNames = { applications: 'Akte / Anfrage', cases: 'Akte', documents: 'Dokument', guidelines: 'Richtlinie', processes: 'Prozess' };
+  const resultRows = records.map(({ record }) => {
+    const type = typeNames[record.module] || label(record.module);
+    const encodedId = encodeURIComponent(record.id).replace(/'/g, '%27');
+    return `<article class="panel global-search-result"><div><span class="tag">${esc(type)}</span><h2>${esc(record.title)}</h2><p class="muted">${esc(record.id)} · ${esc(record.type || '')} · ${esc(record.status || '')}</p>${record.notes || record.content ? `<p>${esc(String(record.notes || record.content).slice(0, 220))}</p>` : ''}</div><button class="primary" onclick="openGlobalSearchResult(decodeURIComponent('${encodedId}'))">Öffnen</button></article>`;
+  }).join('');
+
+  return heading('Globale Suche', globalSearchQuery ? `${records.length} Treffer` : 'Suche nach Nummer, Akte, Richtlinie, Prozess oder Dokument')
+    + `<div class="panel"><div class="toolbar"><input id="globalSearchInput" aria-label="Globale Suche" placeholder="Nummer, Aktenzeichen oder Suchbegriff eingeben" value="${esc(globalSearchQuery)}" onkeydown="if(event.key==='Enter'){globalSearchQuery=this.value.trim();$('global').value=globalSearchQuery;renderGlobalSearch()}"><button class="primary" onclick="globalSearchQuery=$('globalSearchInput').value.trim();$('global').value=globalSearchQuery;renderGlobalSearch()">Suchen</button></div>${globalSearchQuery ? resultRows || '<p class="muted">Keine passenden, für deine Rolle verfügbaren Einträge gefunden.</p>' : '<p class="muted">Du kannst nach einer Richtlinien- oder Prozessnummer, einem Aktenzeichen, einem Dokumenttitel oder Begriffen aus den Inhalten suchen.</p>'}</div>`;
+}
+
+window.searchAll = () => {
+  globalSearchQuery = $('global').value.trim();
+  current = 'search';
+  nav();
+  render();
+};
+if ($('global')) $('global').placeholder = 'Suche: Aktenzeichen, Richtlinien, Prozesse, Dokumente …';
+
 function enhancedRender() {
   ensureRolePicker();
+  if (current === 'search') {
+    $('app').innerHTML = renderGlobalSearch();
+    return;
+  }
   if (current === 'case-file') {
     renderCaseFilePage().catch(error => {
       $('app').innerHTML = heading('Akte konnte nicht geladen werden', error.message);
@@ -1716,6 +1865,7 @@ enhancementStyles.textContent += '.case-file-summary{display:grid;grid-template-
 enhancementStyles.textContent += '.signature-complete{background:#187b50!important;border-color:#187b50!important;color:#fff!important;opacity:1!important;cursor:default!important;box-shadow:0 0 0 3px rgba(24,123,80,.15)}';
 enhancementStyles.textContent += '.case-file-documents{display:grid;gap:14px}.case-file-document{padding:18px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 95%,var(--accent))}.case-file-document-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}.case-file-document-heading>div{display:grid;gap:4px}.case-file-document-content{margin-top:16px;padding:14px;border-radius:8px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;min-height:70px}.case-file-document .actions{justify-content:flex-start}@media(max-width:700px){.case-file-document-heading{display:grid}}';
 enhancementStyles.textContent += `@media(max-width:900px){aside{width:min(280px,86vw);transform:translateX(-105%);transition:transform .22s ease;box-shadow:none}aside.open{transform:translateX(0);box-shadow:16px 0 42px rgba(2,12,25,.35)}main{margin-left:0}.mobile{display:block}header{padding:10px 16px;flex-wrap:wrap;gap:8px}header input{max-width:none;min-width:120px;flex:1 1 200px}.content{padding:22px}}@media(max-width:600px){header{gap:6px;padding:8px}header button{min-height:40px;padding:8px 10px;font-size:12px}header #rolePicker{order:-1;max-width:100%;min-height:40px}header #global{order:1;flex:1 1 145px;min-width:0;font-size:13px;padding:9px}header #global+button{order:2}header #global+button+button{order:3}header #global+button+button+button{order:4}#supabaseLogout,#supabaseLoginButton{flex:0 0 auto}.content{padding:14px 12px}.content h1{font-size:25px;line-height:1.2}.content h2{font-size:18px}.panel{padding:14px;margin-bottom:12px;border-radius:10px}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px;margin:14px 0}.metric{font-size:25px}.top,.toolbar{align-items:flex-start;gap:8px;margin-bottom:14px}.top>div:first-child,.toolbar>div:first-child{min-width:0;max-width:100%}.top h1{overflow-wrap:anywhere}.formgrid{grid-template-columns:minmax(0,1fr);gap:10px}.wide{grid-column:1/-1}input,select,textarea{min-height:42px;padding:9px;font-size:16px}textarea{min-height:100px}.actions{justify-content:stretch;gap:7px}.actions button{flex:1 1 auto;min-height:42px;white-space:normal}.tablewrap{max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}table{min-width:max-content}th,td{padding:9px 8px}td button{min-height:38px;white-space:nowrap}.tabs{gap:6px;margin:14px 0}.tabs button{padding:8px 11px}.notice{padding:10px;margin-bottom:12px}dialog#modal{width:calc(100vw - 16px);max-width:800px;max-height:calc(100dvh - 16px);padding:14px;margin:auto;border-radius:12px}dialog#modal .top{align-items:center}dialog#modal .top>div{min-width:0}dialog#modal .top h2{overflow-wrap:anywhere}.editor{min-height:220px;padding:14px}.case-file-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.case-file-summary>div{min-height:76px;padding:10px}.case-file-document{padding:12px}.case-file-document-content{padding:11px}.case-file-assign{display:grid;grid-template-columns:minmax(0,1fr)}.case-file-assign select{max-width:none}.assignment-actions{min-width:0;grid-template-columns:minmax(0,1fr)}.assignment-actions button{white-space:normal}.guideline-reader{padding:14px!important;max-height:65dvh!important}.guideline-reader-head h1{font-size:22px!important}.quick-composer-grid{grid-template-columns:minmax(0,1fr)}.quick-document{min-height:0!important;padding:24px 18px!important}.quick-document .qd-meta{grid-template-columns:minmax(0,1fr)!important}.quick-document .qd-signatures{gap:18px}.quick-preview-wrap,.layout-preview-page{padding:10px!important}#toast{left:12px;right:12px;bottom:12px;max-width:none;text-align:center}}@media(min-width:601px) and (max-width:900px){.content{padding:20px}.formgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:1/-1}.case-file-summary{grid-template-columns:repeat(3,minmax(0,1fr))}.assignment-actions{min-width:0;grid-template-columns:minmax(130px,1fr) auto}}`;
+enhancementStyles.textContent += '.global-search-result{display:flex;align-items:center;justify-content:space-between;gap:14px}.global-search-result>div{min-width:0}.global-search-result h2{margin:10px 0 4px}.global-search-result p{overflow-wrap:anywhere}@media(max-width:600px){.global-search-result{align-items:stretch;flex-direction:column}.global-search-result>button{width:100%}}';
 document.head.appendChild(enhancementStyles);
 enhancedNav();
 enhancedRender();
