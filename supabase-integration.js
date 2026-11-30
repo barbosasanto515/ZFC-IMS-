@@ -431,6 +431,9 @@
       section('Weitere Akteninhalte', record.caseContent);
       section('Prüfung und Analyse', record.analysis);
       section('Entscheidung', record.decision);
+      section('Unterschrift / Freigabe', record.signature
+        ? `Unterschrieben von: ${record.signature.signedBy}\nZeitpunkt: ${new Date(record.signature.signedAt).toLocaleString('de-DE')}`
+        : 'Noch nicht unterschrieben.');
       if (Array.isArray(record.caseJournal) && record.caseJournal.length) {
         section('Aktenverlauf', record.caseJournal.map(entry =>
           `${entry.created ? new Date(entry.created).toLocaleString('de-DE') : ''} · ${entry.author || 'Mitarbeitende'}\n${entry.text}`
@@ -529,6 +532,10 @@
     if (!isManager()) return toast('Nur Tier-3-Manager dürfen Zuweisungen steuern.');
     const record = db.records.find(item => item.id === recordId);
     if (!record) return;
+    if (record.signature && changes.assignedTo !== undefined && changes.assignedTo !== record.assignedTo) {
+      delete record.signature;
+      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+    }
     Object.assign(record, changes, { updated: new Date().toISOString() });
     const { error } = await supabase.from('app_records').update({
       payload: record,

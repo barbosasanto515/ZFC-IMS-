@@ -842,27 +842,23 @@ function openProcessSignatureDialog(id) {
     return;
   }
   if (record.signature) {
-    toast('Dieses Dokument ist bereits unterschrieben. Bearbeite es zuerst, um eine neue Unterschrift anzufordern.');
+    toast(`Dieses Dokument wurde bereits von ${record.signature.signedBy} unterschrieben.`);
     return;
   }
-  $('modal').innerHTML = `<form id="processSignatureForm"><div class="top"><div><h2>Unterschrift ablegen</h2><span class="muted">${esc(record.title)} · ${esc(record.id)}</span></div><button type="button" onclick="$('modal').close()">✕</button></div><p class="notice">Die Unterschrift wird nicht automatisch gesetzt. Prüfe das Dokument und bestätige das Ablegen manuell als Tier-3-Leitung.</p><div class="panel">${processSubmissionDocumentMarkup(record)}</div><label>Name der Tier-3-Leitung *<input name="signedBy" required autocomplete="name"></label><label style="margin-top:12px"><input name="confirmSignature" type="checkbox" required style="width:auto"> Ich bestätige, dass ich dieses Dokument manuell unterschreibe.</label><div class="actions"><button type="button" onclick="openProcessSubmissionEditor('${record.id}')">Dokument bearbeiten</button><button type="button" onclick="$('modal').close()">Abbrechen</button><button class="primary" type="submit">Unterschrift ablegen</button></div></form>`;
-  $('processSignatureForm').onsubmit = event => {
-    event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const signedBy = String(formData.get('signedBy') || '').trim();
-    if (!signedBy || !formData.get('confirmSignature')) {
-      toast('Name und manuelle Bestätigung sind erforderlich.');
-      return;
-    }
-    record.signature = { signedBy, signedAt: now() };
-    record.status = 'Genehmigt';
-    record.updated = now();
-    save('Prozessdokument unterschrieben: ' + record.id);
-    $('modal').close();
-    enhancedRender();
-    toast('Unterschrift abgelegt und Dokument freigegeben');
-  };
-  if (!$('modal').open) $('modal').showModal();
+  const signedAt = now();
+  record.signature = { signedBy: 'Santo Barosa', signedAt };
+  record.status = 'Genehmigt';
+  record.updated = signedAt;
+  record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
+  record.caseJournal.push({
+    author: 'Santo Barosa',
+    created: signedAt,
+    text: 'Dokument und Akte wurden mit der Namenssignatur „Santo Barosa“ freigegeben.'
+  });
+  save('Prozessdokument unterschrieben: ' + record.id);
+  if ($('modal').open) $('modal').close();
+  enhancedRender();
+  toast('PDF wurde mit „Santo Barosa“ unterschrieben und freigegeben.');
 }
 
 function canOpenCaseFile(record) {
@@ -911,8 +907,10 @@ async function renderCaseFilePage() {
   if (current !== 'case-file' || activeCaseFileId !== record.id) return;
   const attachments = Array.isArray(record.attachments) ? record.attachments : [];
   const journal = Array.isArray(record.caseJournal) ? [...record.caseJournal].reverse() : [];
-  const signatureAction = canManage && record.type === 'Formulareingabe' && !record.signature
-    ? `<button class="primary" onclick="openProcessSignatureDialog('${record.id}')">Unterschrift ablegen</button>`
+  const signatureAction = canManage && record.type === 'Formulareingabe'
+    ? record.signature
+      ? `<button type="button" class="signature-complete" disabled>✓ PDF unterschrieben · ${esc(record.signature.signedBy)}</button>`
+      : `<button type="button" class="primary" onclick="openProcessSignatureDialog('${record.id}')">PDF unterschreiben · Santo Barosa</button>`
     : '';
   const fields = [
     ['Eingereichtes Dokument', record.documentContent || record.content || ''],
@@ -932,7 +930,11 @@ async function renderCaseFilePage() {
   $('caseFileForm').onsubmit = event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    const documentChanged = (record.documentContent || record.content || '') !== values.documentContent;
+    const signedContentFields = ['title', 'due', 'status', 'documentContent', 'notes', 'parties', 'caseContent', 'analysis', 'decision'];
+    const documentChanged = signedContentFields.some(field => {
+      const previous = field === 'documentContent' ? (record.documentContent || record.content || '') : (record[field] || '');
+      return previous !== values[field];
+    });
     const signatureInvalidated = documentChanged && Boolean(record.signature);
     Object.assign(record, values, { updated: now() });
     if (record.type === 'Formulareingabe') record.content = values.documentContent;
@@ -950,10 +952,16 @@ async function renderCaseFilePage() {
     event.preventDefault();
     const text = String(new FormData(event.currentTarget).get('note') || '').trim();
     if (!text) return;
-    record.caseJournal = record.caseJournal || [];
+    record.caseJournal = Array.isArray(record.caseJournal) ? record.caseJournal : [];
     record.caseJournal.push({ text, author: db.profile, created: now() });
     record.updated = now();
+    const signatureInvalidated = Boolean(record.signature);
+    if (signatureInvalidated) {
+      delete record.signature;
+      if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+    }
     window.save(`Aktenvermerk hinzugefügt: ${record.id}`);
+    if (signatureInvalidated) toast('Vermerk gespeichert; die bisherige Unterschrift wurde aufgehoben.');
     renderCaseFilePage();
   };
   $('caseFileUploads').onchange = async event => {
@@ -969,6 +977,11 @@ async function renderCaseFilePage() {
     }
     try {
       for (const file of files) await window.uploadSubmissionPdf(record.id, file);
+      if (record.signature) {
+        delete record.signature;
+        if (record.status === 'Genehmigt') record.status = 'In Prüfung';
+        window.save(`Unterschrift nach neuer Aktenanlage aufgehoben: ${record.id}`);
+      }
       toast(`${files.length} PDF-Anlage(n) zur Akte hinzugefügt.`);
       await renderCaseFilePage();
     } catch (error) {
@@ -1607,6 +1620,7 @@ window.openQuickDocs = openQuickDocs;
 const enhancementStyles = document.createElement('style');
 enhancementStyles.textContent = '#rolePicker{width:auto;min-width:110px}.submission{max-width:100%}.quick-layout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}.quick-layout-card{margin:0}.quick-layout-card h3{margin-top:10px}.quick-layout-card p{min-height:44px}.layout-image-button{display:block;width:100%;padding:10px;background:#eef2f6;border:0}.layout-thumbnail{display:block;width:min(100%,160px);height:auto;margin:auto}.quick-layout-card .actions{justify-content:space-between}.quick-composer-grid{display:grid;grid-template-columns:minmax(180px,.7fr) minmax(0,2fr);gap:16px}.process-form-field{padding:14px}.quick-preview-wrap{max-height:65vh;overflow:auto}.process-workspace-list,.process-knowledgebase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}.process-workspace-card{margin:0}.process-workspace-card .actions{justify-content:flex-start}.process-knowledgebase-card{display:flex;flex-direction:column;gap:8px;text-align:left;width:100%;margin:0}.process-kb-content{max-height:68vh;overflow:auto}.process-kb-section{border-bottom:1px solid var(--line);padding:14px 0}.process-kb-section h3{margin-bottom:8px}.process-kb-section li{margin:5px 0}.quick-document.layout-letter .qd-brand{border-bottom:3px solid var(--accent)}.quick-document.layout-application .qd-meta{border-top:3px solid var(--accent)}.quick-document.layout-decision h1{padding-left:14px;border-left:5px solid var(--accent)}.quick-document.layout-report .qd-content{border-left:3px solid var(--accent);padding-left:16px}.quick-document.layout-agreement .qd-signatures{margin-top:100px}.quick-document.layout-training .qd-meta{border-bottom:2px solid var(--accent)}.quick-document.layout-finance .qd-meta{background:#f1f7f4}.quick-document.layout-announcement h1{background:#f1f5fa;padding:16px}.quick-document.layout-audit .qd-category{border-bottom:1px solid var(--accent);padding-bottom:8px}.quick-document.layout-case .qd-category{font-weight:800}.quick-document.layout-table .qd-category{border-bottom:2px solid var(--accent);padding-bottom:8px}.quick-document.layout-checklist .qd-signatures{margin-top:100px}@media(max-width:800px){.quick-composer-grid{grid-template-columns:1fr}}';
 enhancementStyles.textContent += '.case-file-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:1px;overflow:hidden;margin:18px 0 22px;border:1px solid var(--line);border-radius:12px;background:var(--line)}.case-file-summary>div{display:grid;align-content:center;gap:5px;min-height:90px;padding:14px 16px;background:var(--panel)}.case-file-summary .case-file-mark{background:linear-gradient(135deg,#102b43,#1b5264);color:#fff}.case-file-mark span{font-size:10px;letter-spacing:2px;color:#8cebe4}.case-file-mark strong{font-size:16px;overflow-wrap:anywhere}.case-file-assign{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.case-file-assign select{max-width:420px}.case-file-form .actions{justify-content:flex-start}.case-file-attachments{display:grid;gap:8px}.case-file-attachment{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:9px}.case-file-attachment>div{display:grid;gap:4px;overflow-wrap:anywhere}.case-file-upload{display:inline-flex!important;align-items:center;width:auto!important;padding:9px 13px;border-radius:7px;background:var(--accent);color:white!important;font-size:13px!important;font-weight:650;cursor:pointer}.case-file-timeline{display:grid;gap:0;margin-top:20px}.case-file-journal{position:relative;display:grid;grid-template-columns:16px 1fr;gap:10px;padding:0 0 18px}.case-file-dot{width:9px;height:9px;margin-top:5px;border-radius:50%;background:#50cfc5;box-shadow:0 0 0 4px color-mix(in srgb,#50cfc5 16%,transparent)}.case-file-journal>div{display:grid;gap:4px}.case-file-journal p{margin:4px 0 0;white-space:pre-wrap}.template-preview{white-space:pre-wrap;max-height:60vh;overflow:auto;padding:28px}.case-file-form textarea{min-height:100px}@media(max-width:700px){.case-file-attachment{align-items:flex-start;flex-direction:column}.case-file-assign select{max-width:none}}';
+enhancementStyles.textContent += '.signature-complete{background:#187b50!important;border-color:#187b50!important;color:#fff!important;opacity:1!important;cursor:default!important;box-shadow:0 0 0 3px rgba(24,123,80,.15)}';
 document.head.appendChild(enhancementStyles);
 enhancedNav();
 enhancedRender();
